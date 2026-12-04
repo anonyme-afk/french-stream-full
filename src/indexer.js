@@ -1,7 +1,8 @@
 'use strict';
-// Indexeur JSON : recherche normalisee + score anti-faux-amis.
+// Registre éphémère des fiches trouvées en direct, nécessaire aux appels
+// Stremio meta/stream qui suivent une réponse catalogue.
 const store = require('./store');
-const { norm, score } = require('./utils/normalize');
+const { norm } = require('./utils/normalize');
 const { explicitSeasonNumberFromTitle } = require('./utils/episodes');
 
 function canonicalSeriesTitle(title) {
@@ -43,22 +44,8 @@ function indexResult(site, item, type) {
   return id;
 }
 
-function searchIndex(query, type, limit = 20) {
-  const qn = norm(query);
-  const rows = store.allContents().filter((r) => !type || r.type === type);
-  const scored = rows.map((r) => {
-    const cands = [r.title, ...(r.altTitles || [])];
-    let best = 0;
-    for (const c of cands) best = Math.max(best, score(query, c, { candYear: r.year }));
-    const words = qn.split(' ').filter((w) => w.length > 2);
-    if (words.length && words.every((w) => r.title_norm.includes(w))) best = Math.min(1, best + 0.08);
-    return { ...r, _score: best };
-  }).filter((r) => r._score >= 0.4).sort((a, b) => b._score - a._score).slice(0, limit);
-  return scored;
-}
-
 function pagesForContent(contentId) {
   return Object.values(store.store.pages).filter((p) => p.contentId === contentId);
 }
 
-module.exports = { indexResult, searchIndex, pagesForContent, episodePagesForItem, canonicalSeriesTitle, contentId };
+module.exports = { indexResult, pagesForContent, episodePagesForItem, canonicalSeriesTitle, contentId };

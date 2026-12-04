@@ -4,7 +4,7 @@
 // Timeout réduit + cookie tracking auto + gestion anti-bot.
 const { fetchText } = require('../http');
 const log = require('../logger');
-const { searchVariantsWithFallback, searchHasLanguageSuffix, norm } = require('../utils/normalize');
+const { norm } = require('../utils/normalize');
 
 function decode(s) {
   return (s || '').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\\'/g, "'").trim();
@@ -94,10 +94,12 @@ class DleAdapter {
     } catch {}
   }
 
-  async ajaxSearch(query, retry = true) {
+  async ajaxSearch(query, retry = true, deadline = Date.now() + 5000) {
     const url = this.baseUrl + '/engine/ajax/search.php';
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('Délai de recherche dépassé sur ' + this.siteKey);
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 4500);
+    const t = setTimeout(() => ctrl.abort(), Math.min(4500, remaining));
     try {
       const res = await fetch(url, {
         method: 'POST', signal: ctrl.signal, redirect: 'follow',
@@ -117,7 +119,7 @@ class DleAdapter {
       clearTimeout(t);
       if (text.includes('Verification de votre navigateur') && retry) {
         this.cookies = extractCookie(text, this.cookies);
-        return this.ajaxSearch(query, false);
+        if (deadline - Date.now() > 250) return this.ajaxSearch(query, false, deadline);
       }
       return { ok: res.ok, status: res.status, text };
     } catch (e) { clearTimeout(t); throw e; }
@@ -153,24 +155,11 @@ class DleAdapter {
   async search(query) {
     if (!this.baseUrl) await this.ensureBaseUrl();
     if (!this.baseUrl) return [];
-    const variants = searchVariantsWithFallback(query);
-    const batch = async (variant) => {
-      const r = await this.ajaxSearch(variant);
-      if (!r.ok) throw new Error('HTTP ' + r.status + ' recherche ' + this.siteKey);
-      return { status: r.status, text: r.text, items: this.parseSearchItems(r.text) };
-    };
-    let response;
-    let firstError = null;
-    for (const variant of variants.slice(0, searchHasLanguageSuffix(query) ? variants.length : 1)) {
-      try {
-        log.info(this.siteKey, `Searching "${variant}" on ${this.baseUrl}`);
-        response = await batch(variant);
-        if (response.items.length) break;
-        if (/trop de requêtes|too many requests/i.test(response.text)) break;
-      } catch (error) { firstError ||= error; }
-    }
-    if (!response && firstError) throw firstError;
-    const found = new Map((response?.items || []).map(item => [item.url, item]));
+    log.info(this.siteKey, `Searching "${query}" on ${this.baseUrl}`);
+    const response = await this.ajaxSearch(query);
+    if (!response.ok) throw new Error('HTTP ' + response.status + ' recherche ' + this.siteKey);
+    if (/trop de requêtes|too many requests/i.test(response.text)) throw new Error('Limite de requêtes du site ' + this.siteKey);
+    const found = new Map(this.parseSearchItems(response.text).map(item => [item.url, item]));
     const queryNorm = norm(query).replace(/[^a-z0-9]/g, '');
     return [...found.values()].sort((a, b) => {
       const aTitle = norm(a.title).replace(/[^a-z0-9]/g, '');

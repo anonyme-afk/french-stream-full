@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const store = require('../store');
-const { indexResult, searchIndex, pagesForContent, canonicalSeriesTitle } = require('../indexer');
+const { indexResult, pagesForContent, canonicalSeriesTitle } = require('../indexer');
 const { explicitSeasonNumberFromTitle } = require('../utils/episodes');
 
 module.exports = function (runner) {
@@ -19,15 +19,6 @@ module.exports = function (runner) {
       assert.ok(c);
       assert.strictEqual(c.title, 'Test Content');
       assert.strictEqual(c.type, 'movie');
-    });
-
-    test('contentsByType filtre par type', () => {
-      store.upsertContent({ id: 'test:2', title: 'Film A', year: 2023, type: 'movie' });
-      store.upsertContent({ id: 'test:3', title: 'Série B', year: 2022, type: 'series' });
-      const movies = store.contentsByType('movie');
-      assert.ok(movies.some((m) => m.id === 'test:1' || m.id === 'test:2'));
-      const series = store.contentsByType('series');
-      assert.ok(series.some((m) => m.id === 'test:3'));
     });
 
     test('upsertPage et pagesForContent lient page à contenu', () => {
@@ -77,35 +68,5 @@ module.exports = function (runner) {
       assert.ok(store.getContent(seasons[0]).poster);
     });
 
-    test('searchIndex trouve un contenu indexé', () => {
-      indexResult('test', {
-        title: 'Searchable Film', url: 'https://example.test/searchable', year: 2023,
-        type: 'movie', synopsis: 'un film', poster: null, genres: []
-      }, 'movie');
-      const res = searchIndex('searchable film', 'movie');
-      assert.ok(res.length >= 1);
-      assert.ok(res.some((r) => r.title === 'Searchable Film'));
-    });
-
-    test('searchIndex avec type incorrect retourne vide', () => {
-      const res = searchIndex('Searchable Film', 'series');
-      assert.ok(!res.some((r) => r.title === 'Searchable Film'));
-    });
-
-    test('searchIndex vide retourne tableau vide', () => {
-      const res = searchIndex('zzzxxxcvvbnmmmm', 'movie');
-      assert.ok(res.length === 0 || res.every((r) => r._score < 0.4));
-    });
-
-    test('streamCache get/set fonctionne', () => {
-      store.setCache('http://example.test/page', { ok: true, items: [] });
-      const c = store.getCache('http://example.test/page');
-      assert.ok(c);
-      assert.strictEqual(c.ok, true);
-    });
-
-    test('streamCache retourne null pour clé inconnue', () => {
-      assert.strictEqual(store.getCache('http://example.test/inconnu'), null);
-    });
   });
 };

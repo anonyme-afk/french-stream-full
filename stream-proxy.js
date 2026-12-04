@@ -15,12 +15,13 @@ const store = require('./src/store');
 const { indexResult, pagesForContent } = require('./src/indexer');
 const { loadSites } = require('./src/config');
 const { fetchText } = require('./src/http');
-const { searchVariantsWithFallback, bestSearchMatch, searchHasLanguageSuffix } = require('./src/utils/normalize');
+const { searchVariantsWithFallback, bestSearchMatch } = require('./src/utils/normalize');
 const { discoverMovieSeriesBase, getDiscoveryStatus } = require('./src/site-discovery');
 const log = require('./src/logger');
 const { createManifest } = require('./src/manifest');
 const { explicitSeasonNumberFromTitle } = require('./src/utils/episodes');
 const { uniqueContentPages } = require('./src/stream-builder');
+const { safeMediaUrl, playlistSignature, rewriteHlsPlaylist, isVidzyReferer } = require('./src/hls');
 // ══════════════════════════════════════════════════════════════════════════════
 // CACHE EN MÉMOIRE VIVE (optimisation Render)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -113,7 +114,7 @@ async function searchAll(query, type) {
       }
       let candidates = [];
       const variants = searchVariantsWithFallback(query);
-      for (const variant of variants.slice(0, searchHasLanguageSuffix(query) ? variants.length : 1)) {
+      for (const variant of variants.slice(0, 2)) {
         const batch = await ad.search(variant);
         candidates = bestSearchMatch(variant, batch, type).slice(0, 8);
         if (candidates.length) break;
@@ -312,47 +313,13 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const publicDir = path.join(__dirname, 'public');
 
-const HLS_ALLOWED_HOSTS = new Set(['vidzy.org', 'v6.vidzy.org', 'v7.vidzy.org', 'v8.vidzy.org']);
-function safeMediaUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && HLS_ALLOWED_HOSTS.has(url.hostname.toLowerCase()) ? url : null;
-  } catch { return null; }
-}
-function playlistSignature(url, referer) {
-  const crypto = require('crypto');
-  return crypto.createHmac('sha256', process.env.STREAM_PROXY_SECRET || process.env.BASE_URL || 'fsf-ephemeral-key')
-    .update(`${url.href}\n${referer}`).digest('hex');
-}
-
-function rewriteHlsPlaylist(playlist, playlistUrl, referer) {
-  const baseUrl = process.env.BASE_URL || 'https://french-stream-full.onrender.com';
-  const toRelay = (value) => {
-    let target;
-    try { target = safeMediaUrl(new URL(value, playlistUrl).href); } catch { return value; }
-    if (!target) return value;
-    const sig = playlistSignature(target, referer);
-    return new URL(`/stream-hls?src=${encodeURIComponent(target.href)}&referer=${encodeURIComponent(referer)}&sig=${sig}`, baseUrl).href;
-  };
-  return String(playlist)
-    .replace(/^(?!#)([^\s]+)$/gm, (line) => toRelay(line))
-    .replace(/\bURI="([^"]+)"/g, (all, uri) => `URI="${toRelay(uri)}"`);
-}
-
-function isVidzyReferer(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && (url.hostname === 'vidzy.org' || url.hostname.endsWith('.vidzy.org'));
-  } catch { return false; }
-}
-
 app.get('/stream-hls', async (req, res) => {
   const referer = String(req.query.referer || '');
   let upstreamUrl = safeMediaUrl(String(req.query.src || ''));
   if (!upstreamUrl || !isVidzyReferer(referer)) return res.sendStatus(400);
   if (!req.query.sig && upstreamUrl.pathname.toLowerCase().endsWith('.m3u8')) {
     let body;
-    try { body = await fetch(upstreamUrl, { headers: { Referer: referer, Origin: new URL(referer).origin, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36' }, signal: AbortSignal.timeout(8000) }); }
+    try { body = await fetch(upstreamUrl, { headers: { Referer: referer, Origin: new URL(referer).origin, Accept: '*/*', 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) }); }
     catch { return res.sendStatus(502); }
     if (!body.ok) return res.sendStatus(body.status);
     const playlist = await body.text();
@@ -366,8 +333,9 @@ app.get('/stream-hls', async (req, res) => {
   const crypto = require('crypto');
   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return res.sendStatus(403);
   try {
-    const requestHeaders = { Referer: referer, Origin: new URL(referer).origin, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36' };
+    const requestHeaders = { Referer: referer, Origin: new URL(referer).origin, Accept: '*/*', 'User-Agent': 'Mozilla/5.0' };
     if (req.headers.range) requestHeaders.Range = req.headers.range;
+    requestHeaders.Accept = '*/*';
     const upstream = await fetch(upstreamUrl, { headers: requestHeaders, signal: AbortSignal.timeout(30000) });
     if (!upstream.ok) return res.sendStatus(upstream.status);
     const contentType = upstream.headers.get('content-type') || '';
@@ -397,9 +365,9 @@ app.get('/stream-hls', async (req, res) => {
 app.head('/stream-hls', async (req, res) => {
   const { src, referer = '' } = req.query;
   let url = safeMediaUrl(String(src || ''));
-  if (!url || !/^https:\/\/(?:[\w-]+\.)*vidzy\.(?:org|net)\//i.test(String(referer))) return res.sendStatus(400);
+  if (!url || !isVidzyReferer(String(referer))) return res.sendStatus(400);
   try {
-    const upstream = await fetch(url, { method: 'HEAD', headers: { Referer: String(referer), Origin: new URL(String(referer)).origin, 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(6000) });
+    const upstream = await fetch(url, { method: 'HEAD', headers: { Referer: String(referer), Origin: new URL(String(referer)).origin, Accept: '*/*', 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(6000) });
     res.status(upstream.status);
     for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
       const value = upstream.headers.get(header);

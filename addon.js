@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // ═══════════════════════════════════════════════════════════════
-// French-Stream-Full v2.4.10 — add-on Stremio
+// French-Stream-Full v2.5.0 — add-on Stremio
 // ═══════════════════════════════════════════════════════════════
 // • Recherche parallèle (adapters simultanés)
 // • Cache Cinemeta IMDB → titre (évite les re-requêtes)
@@ -20,7 +20,7 @@ const store = require('./src/store');
 const { indexResult, pagesForContent } = require('./src/indexer');
 const { AnimeAdapter } = require('./src/adapters/anime');
 const { MovieSeriesAdapter } = require('./src/adapters/movies');
-const { searchVariantsWithFallback, bestSearchMatch, searchHasLanguageSuffix } = require('./src/utils/normalize');
+const { searchVariantsWithFallback, bestSearchMatch } = require('./src/utils/normalize');
 const { fetchText } = require('./src/http');
 const log = require('./src/logger');
 const { buildStreams, resolveDirectStream, parseContentVideoId } = require('./src/streams');
@@ -110,7 +110,7 @@ async function searchAll(query, type) {
       }
       let candidates = [];
       const variants = searchVariantsWithFallback(query);
-      for (const variant of variants.slice(0, searchHasLanguageSuffix(query) ? variants.length : 1)) {
+      for (const variant of variants.slice(0, 2)) {
         const batch = await ad.search(variant);
         candidates = bestSearchMatch(variant, batch, type).slice(0, 8);
         if (candidates.length) break;

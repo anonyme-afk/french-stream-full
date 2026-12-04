@@ -5,8 +5,9 @@ const http = require('node:http');
 const { resolveDirectStream } = require('../streams');
 const { probeStream } = require('../probe');
 const { resolveEmbed } = require('../embed-resolver');
-const { makeDirectStream } = require('../stream-builder');
+const { buildStreams, makeDirectStream, nativeMediaType } = require('../stream-builder');
 const { uniqueContentPages } = require('../stream-builder');
+const { rewriteHlsPlaylist, safeMediaUrl, isVidzyReferer } = require('../hls');
 
 module.exports = function (runner) {
   const { test } = runner;
@@ -75,6 +76,49 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
+    test('probeStream accepte une playlist HLS standard sans HEAD et vérifie le segment en Range', async () => {
+      await startServer((req, res) => {
+        if (req.method === 'HEAD') { res.writeHead(405); return res.end(); }
+        if (req.url === '/playlist.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXTINF:180.0,\n/seg.ts\n#EXT-X-ENDLIST');
+        }
+        if (req.url === '/seg.ts') {
+          res.writeHead(206, { 'Content-Type': 'video/mp2t', 'Content-Range': 'bytes 0-0/1000000' });
+          return res.end('x');
+        }
+        res.writeHead(404); res.end();
+      });
+      try {
+        const r = await probeStream(`http://127.0.0.1:${port}/playlist.m3u8`, `http://127.0.0.1:${port}/player`);
+        assert.equal(r.compatible, true);
+      } finally { await stopServer(); }
+    });
+
+    test('probeStream lit une variante Vidzy en GET standard sans répéter la sonde HEAD/Range', async () => {
+      await startServer((req, res) => {
+        if (req.url === '/master.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nvariant.m3u8\n');
+        }
+        if (req.url === '/variant.m3u8') {
+          if (req.method === 'HEAD') { res.writeHead(403); return res.end(); }
+          if (req.headers.range) { res.writeHead(403, { 'Content-Type': 'text/html' }); return res.end('<html>blocked</html>'); }
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXTINF:180.0,\n/seg.ts\n#EXT-X-ENDLIST');
+        }
+        if (req.url === '/seg.ts') {
+          res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': '1000000' });
+          return res.end(Buffer.alloc(1024));
+        }
+        res.writeHead(404); res.end();
+      });
+      try {
+        const r = await probeStream(`http://127.0.0.1:${port}/master.m3u8`, `http://127.0.0.1:${port}/player`);
+        assert.equal(r.compatible, true);
+      } finally { await stopServer(); }
+    });
+
     test('probeStream filtre un HLS trop court (<120s)', async () => {
       await startServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
@@ -88,6 +132,21 @@ module.exports = function (runner) {
       } finally {
         await stopServer();
       }
+    });
+
+    test('probeStream accepte les spéciaux HLS courts au-dessus de 20 secondes', async () => {
+      await startServer((req, res) => {
+        if (req.url === '/short-special.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXTINF:60.0,\n/seg.ts\n#EXT-X-ENDLIST');
+        }
+        if (req.url === '/seg.ts') { res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': '1000000' }); return res.end(Buffer.alloc(1024)); }
+        res.writeHead(404); res.end();
+      });
+      try {
+        const r = await probeStream(`http://127.0.0.1:${port}/short-special.m3u8`, `http://127.0.0.1:${port}/player`, { minHlsSeconds: 20 });
+        assert.equal(r.compatible, true);
+      } finally { await stopServer(); }
     });
 
     test('probeStream identifie un MP4 avec content-length correct', async () => {
@@ -152,6 +211,58 @@ module.exports = function (runner) {
       assert.strictEqual(hls.behaviorHints.notWebReady, true);
       assert.strictEqual(protectedMp4.behaviorHints.notWebReady, true);
       assert.ok(protectedMp4.behaviorHints.proxyHeaders);
+    });
+
+    test('les pages HTML ne sont jamais classées comme médias natifs', () => {
+      assert.equal(nativeMediaType('https://player.test/watch.html'), null);
+      assert.equal(nativeMediaType('https://cdn.test/master.m3u8?token=abc'), 'hls');
+      assert.equal(nativeMediaType('https://cdn.test/video.mp4?token=abc'), 'mp4');
+    });
+
+    test('buildStreams garde la playlist HLS maître pour Stremio', async () => {
+      await startServer((req, res) => {
+        if (req.url === '/master.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="fr",LANGUAGE="fr",DEFAULT=YES,URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO="fr"\nvideo.m3u8\n');
+        }
+        if (req.url === '/video.m3u8' || req.url === '/audio.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXTINF:180.0,\n/seg.ts\n#EXT-X-ENDLIST');
+        }
+        if (req.url === '/seg.ts') {
+          res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': '1000000' });
+          return res.end(Buffer.alloc(1024));
+        }
+        res.writeHead(404); res.end();
+      });
+      try {
+        const masterUrl = `http://127.0.0.1:${port}/master.m3u8`;
+        const adapter = { sourcesForEpisode: async () => ({ title: 'Série', sources: [{ url: masterUrl, referer: `http://127.0.0.1:${port}/player`, lang: 'fr', episode: 1, season: 1 }] }) };
+        const streams = await buildStreams([{ url: 'https://anime.test/serie', site: 'anime' }], { season: 1, episode: 1, version: null }, { adapters: { anime: adapter } });
+        assert.equal(streams.length, 1);
+        assert.equal(streams[0].url, masterUrl);
+        assert.equal(streams[0].behaviorHints.notWebReady, true);
+      } finally { await stopServer(); }
+    });
+
+    test('le relais HLS réécrit variantes, audio, clés et segments signés', () => {
+      const previousBase = process.env.BASE_URL;
+      process.env.BASE_URL = 'https://addon.test';
+      try {
+        const origin = 'https://v6.vidzy.org/path/master.m3u8';
+        const referer = 'https://vidzy.cc/embed/abc';
+        const source = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="fr",LANGUAGE="fr",URI="audio.m3u8"\n#EXT-X-KEY:METHOD=AES-128,URI="key.key"\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO="fr"\nvideo.m3u8\n';
+        const output = rewriteHlsPlaylist(source, origin, referer);
+        assert.match(output, /https:\/\/addon\.test\/stream-hls\?src=/);
+        assert.equal((output.match(/sig=/g) || []).length, 3);
+        assert.ok(safeMediaUrl('https://u14.vidzy.org/segment.ts'));
+        assert.equal(safeMediaUrl('https://example.test/segment.ts'), null);
+        assert.equal(isVidzyReferer(referer), true);
+        assert.equal(isVidzyReferer('https://vidzy.live/embed/abc'), true);
+      } finally {
+        if (previousBase === undefined) delete process.env.BASE_URL;
+        else process.env.BASE_URL = previousBase;
+      }
     });
 
     test('objet stream externe a notWebReady:true et externalUrl', () => {

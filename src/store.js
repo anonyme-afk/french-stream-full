@@ -1,9 +1,7 @@
 'use strict';
 // Données de travail en mémoire uniquement : toute recherche repart des sites
 // sources et aucun catalogue, épisode ou lien n'est écrit sur le disque.
-const store = { contents: {}, pages: {}, episodes: [], streamCache: {}, diagnostics: [], crawlLog: [] };
-
-function save() {} // Conserve l'interface d'écriture sans persistance locale.
+const store = { contents: {}, pages: {}, episodes: [], diagnostics: [], crawlLog: [] };
 
 const { norm } = require('./utils/normalize');
 
@@ -15,7 +13,6 @@ function upsertContent(c) {
     synopsis: c.synopsis || previous.synopsis || null, poster: c.poster || previous.poster || null, background: c.background || previous.background || null,
     genres: c.genres && c.genres.length ? c.genres : (previous.genres || []), lang: c.lang || previous.lang || 'fr', updatedAt: Date.now()
   };
-  save();
   return c.id;
 }
 
@@ -30,11 +27,10 @@ function upsertEpisode(contentId, video) {
     existing.poster = existing.poster || video.poster || video.thumbnail || null;
     existing.pageUrl = existing.pageUrl || video.pageUrl || null;
   }
-  save();
   return existing;
 }
 
-function upsertPage(p, persist = true) {
+function upsertPage(p) {
   store.pages[p.url] = {
     url: p.url, site: p.site, contentId: p.contentId || null,
     season: p.season ?? null, episode: p.episode ?? null,
@@ -55,18 +51,13 @@ function upsertPage(p, persist = true) {
       store.episodes.push({ contentId: p.contentId, season: p.season, episode: p.episode, title: p.episodeTitle || null, poster: p.episodePoster || null, pageUrl: p.url });
     }
   }
-  if (persist) save();
 }
 
 function upsertPages(pages) {
-  for (const page of pages || []) upsertPage(page, false);
-  if (pages && pages.length) save();
+  for (const page of pages || []) upsertPage(page);
 }
 
 function getContent(id) { return store.contents[id] || null; }
-function contentsByType(type, limit = 30) {
-  return Object.values(store.contents).filter((c) => c.type === type).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
-}
 function episodesFor(contentId) {
   return store.episodes.filter((e) => e.contentId === contentId).sort((a, b) => a.season - b.season || a.episode - b.episode);
 }
@@ -75,21 +66,10 @@ function allContents() { return Object.values(store.contents); }
 function logDiag(site, page, op, kind, message) {
   store.diagnostics.push({ site, page, op, kind, message: String(message).slice(0, 500), at: new Date().toISOString() });
   store.diagnostics = store.diagnostics.slice(-500);
-  save();
 }
 function logCrawl(site, url, op, status, detail) {
   store.crawlLog.push({ site, url, op, status, detail: String(detail || '').slice(0, 300), at: new Date().toISOString() });
   store.crawlLog = store.crawlLog.slice(-500);
-  save();
 }
 
-function getCache(pageUrl) { return store.streamCache[pageUrl] || null; }
-function setCache(pageUrl, data) {
-  // Cache RAM bornée pour ne pas gonfler pendant les longues sessions Render.
-  if (!Object.prototype.hasOwnProperty.call(store.streamCache, pageUrl) && Object.keys(store.streamCache).length >= 1000) {
-    delete store.streamCache[Object.keys(store.streamCache)[0]];
-  }
-  store.streamCache[pageUrl] = { ...data, verifiedAt: Date.now() };
-}
-
-module.exports = { upsertContent, upsertEpisode, upsertPage, upsertPages, getContent, contentsByType, episodesFor, allContents, logDiag, logCrawl, getCache, setCache, store };
+module.exports = { upsertContent, upsertEpisode, upsertPage, upsertPages, getContent, episodesFor, allContents, logDiag, logCrawl, store };

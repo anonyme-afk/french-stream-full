@@ -144,5 +144,5 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
       }
     } catch (e) { console.log('ERREUR:', String(e).slice(0, 500)); }
   }
-  console.log('\nDiagnostics runtime: data/french-stream-full.log');
+  console.log('\nLes journaux ne sont pas conservés sur disque.');
 })();
