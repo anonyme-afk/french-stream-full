@@ -1,0 +1,15 @@
+'use strict';
+const { norm, score, catalogScore, isMatch } = require('./src/utils/normalize');
+console.log('norm Café Crème:', JSON.stringify(norm('Café Crème')));
+console.log("norm L'Attaque:", JSON.stringify(norm("L'Attaque des Titans")));
+console.log('catalogScore Death Note Saison 1:', catalogScore('Death Note', 'Death Note - Saison 1', 'series'));
+console.log('catalogScore Death Note:', catalogScore('Death Note', 'Death Note', 'series'));
+console.log('isMatch Naruto Shippuden:', isMatch('naruto', 'Naruto Shippuden'));
+console.log('isMatch Matrix Glitch:', isMatch('The Matrix', 'A Glitch in the Matrix'));
+const ok1 = norm('Café Crème') === 'cafe creme';
+const ok2 = norm("L'Attaque des Titans") === 'lattaque des titans';
+const ok3 = catalogScore('Death Note', 'Death Note - Saison 1', 'series') > catalogScore('Death Note', 'Death Note', 'series');
+console.log('TEST norm accent:', ok1 ? 'PASS' : 'FAIL');
+console.log('TEST norm apostrophe:', ok2 ? 'PASS' : 'FAIL');
+console.log('TEST catalogScore bonus:', ok3 ? 'PASS' : 'FAIL');
+process.exit((ok1 && ok2 && ok3) ? 0 : 1);

@@ -90,7 +90,7 @@ class DleAdapter {
           'Accept-Language': 'fr-FR,fr;q=0.9', 'Accept': '*/*',
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
           'X-Requested-With': 'XMLHttpRequest', Referer: this.baseUrl + '/',
-          'Cookie': globalCookies
+          'Cookie': this.cookies
         },
         body: 'query=' + encodeURIComponent(query) + '&page=1'
       });
