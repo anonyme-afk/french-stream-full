@@ -9,16 +9,15 @@ function decode(s) {
   return (s || '').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\\'/g, "'").trim();
 }
 
-let globalCookies = 'fsschal=k7x2m9q4v3b8; dle_skin=FrenchStream; ';
-
-function extractCookie(html) {
+function extractCookie(html, cookieStore) {
   const m = (html || '').match(/document\.cookie\s*=\s*["']([^"']+)["']/i);
   if (m) {
     const cookie = m[1].split(';')[0];
-    if (cookie && !globalCookies.includes(cookie)) {
-      globalCookies += cookie + '; ';
+    if (cookie && !cookieStore.includes(cookie)) {
+      cookieStore += cookie + '; ';
     }
   }
+  return cookieStore;
 }
 
 class DleAdapter {

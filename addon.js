@@ -37,8 +37,8 @@ const PROXY_HEADERS = {
 function streamResult(streams) {
   return {
     streams,
-    behaviorHints: { notWebReady: false },
-    proxyHeaders: PROXY_HEADERS
+    behaviorHints: { notWebReady: false }
+
   };
 }
 

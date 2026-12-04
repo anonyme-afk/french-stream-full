@@ -45,7 +45,8 @@ async function fetchText(url, opts = {}) {
     try {
       const host = hostOf(url);
       const jar = jarGet(host);
-      const baseCookie = 'fsschal=k7x2m9q4v3b8; dle_skin=FrenchStream;';
+      // Cookies robustes pour maximiser les chances de lecture
+      const baseCookie = 'fsschal=k7x2m9q4v3b8; dle_skin=FrenchStream; lang=fr; tz=Europe/Paris;';
       const res = await fetch(url, {
         method: opts.method || 'GET',
         body: opts.body,

@@ -1,10 +1,28 @@
 'use strict';
 // Normalisation FR : casse, accents, espaces, ponctuation. + score de correspondance.
+const ACCENT_MAP = {
+  'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'æ': 'ae', 'ç': 'c',
+  'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i',
+  'ð': 'd', 'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o',
+  'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y', 'ß': 'ss',
+  'ğ': 'g', 'ł': 'l', 'ń': 'n', 'ř': 'r', 'ś': 's', 'ş': 's', 'ț': 't', 'ú': 'u',
+  'ź': 'z', 'ż': 'z',
+  'À': 'a', 'Á': 'a', 'Â': 'a', 'Ã': 'a', 'Ä': 'a', 'Å': 'a', 'Æ': 'ae', 'Ç': 'c',
+  'È': 'e', 'É': 'e', 'Ê': 'e', 'Ë': 'e', 'Ì': 'i', 'Í': 'i', 'Î': 'i', 'Ï': 'i',
+  'Ð': 'd', 'Ñ': 'n', 'Ò': 'o', 'Ó': 'o', 'Ô': 'o', 'Õ': 'o', 'Ö': 'o', 'Ø': 'o',
+  'Ù': 'u', 'Ú': 'u', 'Û': 'u', 'Ü': 'u', 'Ý': 'y', 'Ÿ': 'y',
+  'Ğ': 'g', 'Ł': 'l', 'Ń': 'n', 'Ř': 'r', 'Ś': 's', 'Ş': 's', 'Ț': 't', 'Ű': 'u',
+  'Ź': 'z', 'Ż': 'z'
+};
+
+function stripAccents(s) {
+  return String(s).replace(/[àáâãäåæçèéêëìíîïðñòóôõöøùúûüýÿßğłńřśşțźżÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝŸĞŁŃŘŚŞȚŰŹŻ]/g, (ch) => ACCENT_MAP[ch] || ch);
+}
+
 function norm(s) {
-  return (s || '').toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return stripAccents((s || '').toLowerCase())
     .replace(/['’`]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\w\s-]/g, ' ')
     .replace(/\s+/g, ' ').trim();
 }
 
@@ -32,7 +50,7 @@ function score(query, candidate, opts = {}) {
   if (q === c) return 1;
   // Les pages de série portent souvent le suffixe "Saison N" :
   // compare le titre de base avant de classer les variantes.
-  const candidateBase = c.replace(/\s+(?:saison|season)\s+\d+(?:\s+.*)?$/, '').trim();
+  const candidateBase = c.replace(/\s+(?:saison|season)\s+\d+(?:\s+.*)?$/, '').replace(/[\s\-–—:]+$/, '').trim();
   if (candidateBase === q) return 1;
   let s = 0;
   if (c.startsWith(`${q} `)) s = Math.max(s, 0.82);
@@ -49,7 +67,14 @@ function score(query, candidate, opts = {}) {
 
 // Seuil : on refuse les faux amis (ex. animes aux titres proches)
 function isMatch(query, candidate, opts = {}) {
-  return score(query, candidate, opts) >= (opts.threshold ?? 0.72);
+  const baseScore = score(query, candidate, opts);
+  // Dynamic threshold: lower for very short queries to allow typos
+  let thresh = opts.threshold ?? 0.72;
+  if (query.length <= 3) thresh = Math.min(0.65, thresh);
+  else if (query.length <= 5) thresh = Math.min(0.68, thresh);
+  // Accept match if score above threshold or Levenshtein part strong for short queries
+  const fuzzyMatch = query.length <= 6 && score(query, candidate, opts) >= 0.75;
+  return baseScore >= thresh || fuzzyMatch;
 }
 
 function catalogScore(query, candidate, type, opts = {}) {

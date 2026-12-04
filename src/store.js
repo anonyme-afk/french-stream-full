@@ -15,12 +15,19 @@ try {
 // Les URL de flux sont temporaires; ne pas réutiliser celles d'un ancien processus.
 store.streamCache = {};
 
+let savePending = false;
+
 function save() {
-  try {
-    const persistent = { ...store };
-    delete persistent.streamCache;
-    fs.writeFileSync(DB_PATH, JSON.stringify(persistent));
-  } catch {}
+  if (savePending) return;
+  savePending = true;
+  setTimeout(() => {
+    try {
+      const persistent = { ...store };
+      delete persistent.streamCache;
+      fs.writeFileSync(DB_PATH, JSON.stringify(persistent));
+    } catch {}
+    savePending = false;
+  }, 1000);
 }
 
 const { norm } = require('./utils/normalize');

@@ -1,7 +1,7 @@
 'use strict';
 // Probe video avance : type reel + taille + playlist HLS analysee (duree).
 // Jette les dummy streams (18-20s, mp4 < 500KB, HLS < 120s).
-const { headCheck } = require('./http');
+const { headCheck, fetchText } = require('./http');
 
 const MIN_MP4_BYTES = 500_000;
 const MIN_HLS_SECONDS = 120;
@@ -28,12 +28,13 @@ async function probeStream(url, referer) {
       try { fallbackReferer = `${new URL(url).origin}/`; } catch {}
       const headers = { 'User-Agent': 'Mozilla/5.0' };
       if (referer || fallbackReferer) headers.Referer = referer || fallbackReferer;
-      const res = await fetch(h.finalUrl || url, {
-        signal: ctrl.signal,
+      const res = await fetchText(h.finalUrl || url, {
+        timeout: 5000,
+        retries: 0,
         headers
       });
-      const txt = await res.text().catch(() => '');
       clearTimeout(t);
+      const txt = res.text || '';
       if (txt && txt.includes('#EXTM3U')) {
         const variants = [...txt.matchAll(/#EXT-X-STREAM-INF[^\n]*\n([^\n]+)/g)].map(m => m[1].trim());
         if (variants.length) {

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "express": "^4.19.2",
+    "lru-cache": "^7.18.3",
     "stremio-addon-sdk": "^1.6.5"
   },
   "engines": {

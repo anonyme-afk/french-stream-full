@@ -8,9 +8,9 @@ const { addonBuilder, getRouter } = require('stremio-addon-sdk');
 const landingTemplate = require('stremio-addon-sdk/src/landingTemplate');
 const path = require('path');
 const express = require('express');
-const { buildStreams, resolveDirectStream, parseContentVideoId } = require('./src/streams.js');
-const { MovieSeriesAdapter } = require('./src/adapters/movies.js');
-const { AnimeAdapter } = require('./src/adapters/anime.js');
+const { buildStreams, resolveDirectStream, parseContentVideoId } = require('./src/streams');
+const { MovieSeriesAdapter } = require('./src/adapters/movies');
+const { AnimeAdapter } = require('./src/adapters/anime');
 const store = require('./src/store');
 const { indexResult, searchIndex, pagesForContent } = require('./src/indexer');
 const { loadSites } = require('./src/config');
@@ -19,17 +19,16 @@ const { catalogScore, isMatch } = require('./src/utils/normalize');
 const { discoverMovieSeriesBase, getDiscoveryStatus } = require('./src/site-discovery');
 const log = require('./src/logger');
 const { createManifest } = require('./src/manifest');
-
 // ══════════════════════════════════════════════════════════════════════════════
 // CACHE EN MÉMOIRE VIVE (optimisation Render)
 // ══════════════════════════════════════════════════════════════════════════════
 
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const RESOLUTION_CACHE_TTL_MS = 10 * 60 * 1000;
 const resolutionCache = new Map();
 
 function getCachedResolution(id) {
   const entry = resolutionCache.get(id);
-  if (entry && Date.now() - entry.ts < CACHE_TTL_MS) return entry.data;
+  if (entry && Date.now() - entry.ts < RESOLUTION_CACHE_TTL_MS) return entry.data;
   resolutionCache.delete(id);
   return null;
 }
@@ -242,7 +241,10 @@ builder.defineMetaHandler(async (args) => {
 // ══════════════════════════════════════════════════════════════════════════════
 
 function streamResult(streams) {
-  return { streams };
+  return {
+    streams,
+    behaviorHints: { notWebReady: false }
+  };
 }
 
 builder.defineStreamHandler(async (args) => {

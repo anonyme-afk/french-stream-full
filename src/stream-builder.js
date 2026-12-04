@@ -39,7 +39,7 @@ function readerLabel(title, epTag, hostName, quality) {
 }
 
 function makeDirectStream(title, epTag, hostName, quality, directUrl, lang, sourceReferer, bingeGroup, proxyHeaders) {
-  const behaviorHints: any = {
+  const behaviorHints = {
     notWebReady: true,
     ...(bingeGroup ? { bingeGroup } : {}),
   };
@@ -182,7 +182,12 @@ function streamCacheKey(pageUrl, want) {
 
 function parseContentVideoId(id) {
   if (!id || typeof id !== 'string') return null;
-  const m = id.match(/^fsf:([^:]+):([0-9a-f]+)(?::S(\d+)E(\d+))?$/i);
+  // Format 1: fsf:<site>:<hash>:S<season>E<episode>  (ex: fsf:anime:abcd1234:S1E2)
+  // Format 2: fsf:<site>:<hash>:<season>:<episode>   (ex: fsf:anime:abcd1234:1:2)
+  let m = id.match(/^fsf:([^:]+):([0-9a-f]+)(?::S(\d+)E(\d+))?$/i);
+  if (!m) {
+    m = id.match(/^fsf:([^:]+):([0-9a-f]+):(\d+):(\d+)$/i);
+  }
   if (!m) return null;
   return {
     contentId: `fsf:${m[1]}:${m[2]}`,
