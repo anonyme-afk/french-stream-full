@@ -33,11 +33,12 @@ function save() {
 const { norm } = require('./utils/normalize');
 
 function upsertContent(c) {
+  const previous = store.contents[c.id] || {};
   store.contents[c.id] = {
-    id: c.id, title: c.title, title_norm: norm(c.title),
-    altTitles: c.altTitles || [], year: c.year || null, type: c.type,
-    synopsis: c.synopsis || null, poster: c.poster || null, background: c.background || null,
-    genres: c.genres || [], lang: c.lang || 'fr', updatedAt: Date.now()
+    id: c.id, title: c.title || previous.title, title_norm: norm(c.title || previous.title || ''),
+    altTitles: [...new Set([...(previous.altTitles || []), ...(c.altTitles || [])])], year: c.year || previous.year || null, type: c.type || previous.type,
+    synopsis: c.synopsis || previous.synopsis || null, poster: c.poster || previous.poster || null, background: c.background || previous.background || null,
+    genres: c.genres && c.genres.length ? c.genres : (previous.genres || []), lang: c.lang || previous.lang || 'fr', updatedAt: Date.now()
   };
   save();
   return c.id;
@@ -50,6 +51,12 @@ function upsertPage(p, persist = true) {
     episodeTitle: p.episodeTitle || null, status: p.status || 0,
     error: p.error || null, crawledAt: Date.now()
   };
+  if (p.contentId && p.season != null && p.episode == null) {
+    const baseUrl = String(p.url).split('#')[0];
+    const prefix = `${baseUrl}#s=${p.season}&ep=`;
+    const legacy = Object.keys(store.pages).filter((url) => url.startsWith(prefix) && store.pages[url].contentId === p.contentId);
+    for (const url of legacy) delete store.pages[url];
+  }
   if (p.contentId && p.season != null && p.episode != null) {
     if (!store.episodes.find((e) => e.contentId === p.contentId && e.season === p.season && e.episode === p.episode)) {
       store.episodes.push({ contentId: p.contentId, season: p.season, episode: p.episode, title: p.episodeTitle || null, pageUrl: p.url });

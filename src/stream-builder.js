@@ -7,6 +7,7 @@
 
 const store = require('./store');
 const { probeStream } = require('./probe');
+const { resolveDirectStream } = require('./stream-resolver');
 const { resolveEmbed } = require('./embed-resolver');
 const log = require('./logger');
 const streamCache = require('./stream-cache');
@@ -38,10 +39,31 @@ function readerLabel(title, epTag, hostName, quality) {
   return `${title}${epTag}\n${hostName} • ${quality || 'HD'} (Lecteur)`;
 }
 
+function directFilename(url) {
+  try {
+    const leaf = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
+    return /\.(?:mp4|m4v|mov|mkv|avi|webm|ts)$/i.test(leaf) ? leaf : null;
+  } catch {
+    return null;
+  }
+}
+
+function nativeMediaUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && /\.(?:mp4|m3u8|mpd)(?:$|[?#])/i.test(parsed.href);
+  } catch {
+    return false;
+  }
+}
+
 function makeDirectStream(title, epTag, hostName, quality, directUrl, lang, sourceReferer, bingeGroup, proxyHeaders) {
+  const parsed = (() => { try { return new URL(directUrl); } catch { return null; } })();
+  const filename = directFilename(directUrl);
   const behaviorHints = {
-    notWebReady: true,
+    notWebReady: !!proxyHeaders || !parsed || parsed.protocol !== 'https:' || !/\.mp4$/i.test(parsed.pathname),
     ...(bingeGroup ? { bingeGroup } : {}),
+    ...(filename ? { filename } : {}),
   };
   if (proxyHeaders) {
     behaviorHints.proxyHeaders = proxyHeaders;
@@ -78,7 +100,14 @@ async function buildStreams(pages, want = {}, ctx = {}) {
   const referer = ctx.refererFor || refererFor;
   const streams = [];
 
-  for (const p of pages || []) {
+  // Les fiches de séries gardent une entrée par épisode, mais elles partagent
+  // toutes la même page source. La traiter une seule fois évite des centaines
+  // de requêtes identiques vers l'API des épisodes.
+  const distinctPages = uniqueContentPages(pages || []);
+  const matchingPages = want.episode != null && want.season != null
+    ? distinctPages.filter((p) => p.season == null || Number(p.season) === Number(want.season))
+    : distinctPages;
+  for (const p of matchingPages) {
   const cacheKey = streamCacheKey(p.url, want);
   const cached = streamCache.get(cacheKey);
   if (cached && cached.ok) { streams.push(...cached.items); continue; }
@@ -113,7 +142,10 @@ async function buildStreams(pages, want = {}, ctx = {}) {
         const sourceReferer = /^https?:\/\//i.test(p.url) ? p.url : ref;
 
         try {
-          const direct = await resolveDirectStream(s.url, sourceReferer);
+          const isDirectMedia = nativeMediaUrl(s.url);
+          const direct = isDirectMedia
+            ? { url: s.url, streamType: s.url.includes('.m3u8') ? 'hls' : 'mp4' }
+            : await resolveDirectStream(s.url, sourceReferer);
           if (direct && direct.url) {
             const probe = await probeStream(direct.url, sourceReferer);
             if (probe.isTooSmall) {
@@ -121,21 +153,66 @@ async function buildStreams(pages, want = {}, ctx = {}) {
               return null;
             }
             if (probe.compatible) {
-              return makeDirectStream(title, epT, hn, s.quality, probe.variantUrl || direct.url, lang, sourceReferer, bingeGroup);
+              const proxyHeaders = isDirectMedia ? null : {
+                request: {
+                  Referer: s.url,
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
+                }
+              };
+              // Conserver la playlist HLS maître pour laisser Stremio choisir
+              // la meilleure qualité disponible selon le réseau/lecteur.
+              const playableUrl = direct.streamType === 'hls' ? direct.url : (probe.variantUrl || direct.url);
+              return makeDirectStream(title, epT, hn, s.quality, playableUrl, lang, sourceReferer, bingeGroup, proxyHeaders);
+            }
+            if (!probe.isTooSmall && nativeMediaUrl(direct.url)) {
+              // Certains hébergeurs refusent les sondes du serveur mais
+              // autorisent le lecteur Stremio. On fournit le flux direct en
+              // premier et garde la page du lecteur en secours.
+              const proxyHeaders = {
+                request: {
+                  Referer: isDirectMedia ? sourceReferer : s.url,
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
+                }
+              };
+              return [
+                makeDirectStream(title, epT, hn, s.quality, direct.url, lang, sourceReferer, bingeGroup, proxyHeaders),
+                makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup)
+              ];
             }
           }
+
+          // Ne pas retélécharger un fichier vidéo entier comme s'il s'agissait
+          // d'une page HTML si le contrôle du lien direct a échoué.
+          if (isDirectMedia) return makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup);
 
           // Essai de résolution d'embed : extraire le flux .mp4/.m3u8 depuis la page HTML
           try {
             const embedded = await resolveEmbed(s.url, { referer: sourceReferer });
             if (embedded && embedded.url) {
+              const probe = await probeStream(embedded.url, s.url);
+              if (!probe.compatible && !probe.isTooSmall && nativeMediaUrl(embedded.url)) {
+                const proxyHeaders = {
+                  request: {
+                    Referer: s.url,
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
+                  }
+                };
+                return [
+                  makeDirectStream(title, epT, hn, s.quality, embedded.url, lang, sourceReferer, bingeGroup, proxyHeaders),
+                  makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup)
+                ];
+              }
+              if (!probe.compatible || probe.isTooSmall) {
+                return makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup);
+              }
               const proxyHeaders = {
                 request: {
-                  Referer: sourceReferer,
-                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36'
+                  Referer: s.url,
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
                 }
               };
-              return makeDirectStream(title, epT, hn, s.quality, embedded.url, lang, sourceReferer, bingeGroup, proxyHeaders);
+              const playableUrl = embedded.streamType === 'hls' ? embedded.url : (probe.variantUrl || embedded.url);
+              return makeDirectStream(title, epT, hn, s.quality, playableUrl, lang, sourceReferer, bingeGroup, proxyHeaders);
             }
           } catch (e) {
             log.warn(p.site, 'resolve-embed', `Fail embed ${s.url}: ${String(e).slice(0, 100)}`);
@@ -152,7 +229,9 @@ async function buildStreams(pages, want = {}, ctx = {}) {
       const results = await Promise.allSettled(resolvePromises);
       const items = [];
       for (const r of results) {
-        if (r.status === 'fulfilled' && r.value) items.push(r.value);
+        if (r.status === 'fulfilled' && r.value) {
+          items.push(...(Array.isArray(r.value) ? r.value : [r.value]));
+        }
       }
 
       const cacheKey = streamCacheKey(p.url, want);
@@ -199,10 +278,16 @@ function parseContentVideoId(id) {
 function uniqueContentPages(pages) {
   const seen = new Set();
   return pages.filter((p) => {
-    if (seen.has(p.url)) return false;
-    seen.add(p.url);
+    let key = p.url;
+    try {
+      const parsed = new URL(p.url);
+      parsed.hash = '';
+      key = parsed.href;
+    } catch {}
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
 
-module.exports = { buildStreams, streamCacheKey, parseContentVideoId, uniqueContentPages };
+module.exports = { buildStreams, streamCacheKey, parseContentVideoId, uniqueContentPages, makeDirectStream, makeExternalStream };

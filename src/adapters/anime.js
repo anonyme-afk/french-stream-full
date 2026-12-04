@@ -75,7 +75,10 @@ class AnimeAdapter extends DleAdapter {
         }
       }
     }
-    return { title, altTitles: [...new Set(altTitles)].slice(0, 10), year: yearM ? +yearM[1] : null, type: episodes.length ? 'series' : 'movie', synopsis: desc, poster: poster ? this.abs(poster) : null, background: backdrop ? this.abs(backdrop) : null, genres, episodes, sources, newsId };
+    // L'API épisodes peut échouer temporairement : cela ne transforme pas
+    // une fiche anime en film. La fiche de la page est la source de vérité.
+    const isMovie = /\b(?:film|movie)\b/i.test(title) || /id=["']film-data["']/i.test(h);
+    return { title, altTitles: [...new Set(altTitles)].slice(0, 10), year: yearM ? +yearM[1] : null, type: isMovie ? 'movie' : 'series', synopsis: desc, poster: poster ? this.abs(poster) : null, background: backdrop ? this.abs(backdrop) : null, genres, episodes, sources, newsId };
   }
 
   // Sources pour un episode precis (utilise par streams.js)

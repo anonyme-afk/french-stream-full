@@ -17,7 +17,7 @@ const { addonBuilder, getRouter } = require('stremio-addon-sdk');
 const landingTemplate = require('stremio-addon-sdk/src/landingTemplate');
 const { loadSites } = require('./src/config');
 const store = require('./src/store');
-const { indexResult, searchIndex, pagesForContent } = require('./src/indexer');
+const { indexResult, pagesForContent } = require('./src/indexer');
 const { AnimeAdapter } = require('./src/adapters/anime');
 const { MovieSeriesAdapter } = require('./src/adapters/movies');
 const { catalogScore, isMatch } = require('./src/utils/normalize');
@@ -48,6 +48,7 @@ const SITES = loadSites();
 const adapters = {};
 if (SITES.animeSite && SITES.animeSite.enabled) adapters.anime = new AnimeAdapter('anime', SITES.animeSite);
 if (SITES.movieSeriesSite && SITES.movieSeriesSite.enabled) adapters.movies = new MovieSeriesAdapter('movies', SITES.movieSeriesSite);
+discoverMovieSeriesBase(SITES, adapters).catch(() => {});
 
 // ─── Cache IMDB ID → nom (évite de re-requêter Cinemeta à chaque stream) ───
 const imdbNameCache = new Map();
@@ -72,6 +73,8 @@ async function getImdbName(imdbId, type) {
 }
 
 const { createManifest } = require('./src/manifest');
+const { explicitSeasonNumberFromTitle } = require('./src/utils/episodes');
+const { uniqueContentPages } = require('./src/stream-builder');
 const manifest = createManifest(process.env.BASE_URL || 'https://french-stream-full.onrender.com');
 
 const builder = new addonBuilder(manifest);
@@ -92,15 +95,19 @@ function toMeta(row) {
 
 // ─── Recherche PARALLELE (tous les adapters en même temps) ───
 async function searchAll(query, type) {
-  await discoverMovieSeriesBase(SITES, adapters);
+  // Attend la découverte serveur avant d'appeler le domaine films/séries.
+  // La découverte est gardée en mémoire et ne dépend pas du disque Render.
+  const discoveryPromise = discoverMovieSeriesBase(SITES, adapters);
   const found = new Map();
-  // 1. Index local (instant)
-  for (const r of searchIndex(query, type)) found.set(r.id, { row: r, score: catalogScore(query, r.title, type, { candYear: r.year }) });
 
-  // 2. Adapters en PARALLÈLE
-  const adapterEntries = Object.entries(adapters).filter(([key]) => !(type === 'movie' && key === 'anime'));
+  // Recherche en direct sur les sites sources.
+  const adapterEntries = Object.entries(adapters);
   const promises = adapterEntries.map(async ([key, ad]) => {
     try {
+      if (key === 'movies') {
+        const status = await discoveryPromise;
+        if (!status.ok || !ad.baseUrl) throw new Error(status.error || 'Domaine films/séries introuvable');
+      }
       const live = await ad.search(query);
       const candidates = live.map((item) => ({
         item,
@@ -109,30 +116,42 @@ async function searchAll(query, type) {
         .sort((a, b) => b.score - a.score)
         .slice(0, 8);
       return (await Promise.all(candidates.map(async ({ item, score }) => {
-        // Le moteur de recherche films/séries mélange parfois les deux types.
-        // Vérifie le marqueur de la fiche avant d'indexer un résultat live.
+        // Chaque catalogue interroge toutes les sources, puis classe la fiche.
+        let actualType = item.type || 'series';
         if (key === 'movies' && typeof ad.detectContentType === 'function') {
-          const actualType = await ad.detectContentType(item.url).catch(() => null);
-          if (actualType !== type) return null;
+          actualType = await ad.detectContentType(item.url);
+          if (!actualType || actualType !== type) return null;
         }
-        const id = indexResult(key, { ...item, type }, type);
+        if (/\bfilm\b/i.test(item.title || '')) actualType = 'movie';
+        if (actualType !== type) return null;
+        const id = indexResult(key, { ...item, type: actualType }, actualType);
         const row = store.getContent(id);
         return { id, row, score };
       }))).filter(Boolean);
     } catch (e) {
       log.error(key, 'search', String(e).slice(0, 300), { query });
-      return [];
+      return { ok: false, error: String(e).slice(0, 300) };
     }
   });
 
-  const allResults = await Promise.allSettled(promises);
+  // Limite l'attente réseau et distingue une panne d'une recherche sans résultat.
+  const allResults = await Promise.race([
+    Promise.allSettled(promises),
+    new Promise(resolve => setTimeout(() => resolve(null), 15000))
+  ]);
+  if (!allResults) throw new Error('Délai dépassé : aucun site source n’a confirmé la recherche.');
+  let successfulSources = 0;
+  let failedSources = 0;
   for (const r of allResults) {
     if (r.status === 'fulfilled') {
-      for (const item of r.value) {
+      if (Array.isArray(r.value)) successfulSources++;
+      else failedSources++;
+      for (const item of Array.isArray(r.value) ? r.value : []) {
         if (!found.has(item.id)) found.set(item.id, { row: item.row, score: item.score });
       }
-    }
+    } else failedSources++;
   }
+  if (!successfulSources || (failedSources && !found.size)) throw new Error('Les sites sources n’ont pas tous répondu ; impossible de confirmer une recherche sans résultat.');
 
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 30);
 }
@@ -158,16 +177,7 @@ async function seedCatalog() {
 // ═══════════════════════════════════════════════════════════════
 builder.defineCatalogHandler(async (args) => {
   const q = (args.extra && args.extra.search) || '';
-  if (!q) {
-    const list = store.contentsByType(args.type);
-    if (list.length === 0) {
-      seedCatalog().catch(() => {});
-      const seedQuery = args.type === 'movie' ? 'Gladiator' : 'Naruto';
-      const initial = await searchAll(seedQuery, args.type);
-      return { metas: initial.map((r) => toMeta(r.row)) };
-    }
-    return { metas: list.map(toMeta) };
-  }
+  if (!q.trim()) return { metas: [] };
   const res = await searchAll(q, args.type);
   return { metas: res.map((r) => toMeta(r.row)) };
 });
@@ -188,44 +198,38 @@ builder.defineMetaHandler(async (args) => {
   if (!row) return { meta: null };
   const meta = toMeta(row);
   const pages = pagesForContent(args.id);
-  let eps = store.episodesFor(args.id);
-
-  // Vérifie le type réel des fiches ambiguës (les résultats DLE peuvent contenir films et séries).
-  if (pages.length && (meta.type === 'movie' || (meta.type === 'series' && (!eps || !eps.length)))) {
-    const page = pages[0];
+  // Extraire toutes les fiches distinctes : chaque saison/spécial peut avoir
+  // sa propre URL, tout en étant regroupée sous le même contenu Stremio.
+  for (const page of uniqueContentPages(pages)) {
     const ad = adapters[page.site];
-    if (ad) {
-      try {
-        const detail = await ad.extractContent(page.url);
-        if (detail && (detail.type === 'movie' || detail.type === 'series') && detail.type !== meta.type) {
-          row.type = detail.type;
-          meta.type = detail.type;
-          store.upsertContent({ ...row, type: detail.type });
-        }
-        if (detail && detail.episodes && detail.episodes.length) {
-          store.upsertPages(detail.episodes.map(ep => ({
-            url: `${page.url}#s=${ep.season ?? 1}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
-            site: page.site,
-            contentId: args.id,
-            season: ep.season ?? 1,
-            episode: ep.episode,
-            episodeTitle: ep.title,
-            status: 200
-          })));
-          eps = store.episodesFor(args.id);
-        }
-        // Enrich metadata from detail
-        if (detail.poster && !row.poster) {
-          store.upsertContent({ ...row, poster: detail.poster });
-        }
-        if (detail.synopsis && !row.synopsis) {
-          store.upsertContent({ ...row, synopsis: detail.synopsis });
-        }
-      } catch (err) {
-        log.error(page.site, 'meta-extract', String(err).slice(0, 300));
+    if (!ad) continue;
+    try {
+      const detail = await ad.extractContent(page.url.split('#')[0]);
+      if (!detail) continue;
+      if (detail.type === 'series' && meta.type !== 'series') {
+        row.type = 'series'; meta.type = 'series';
       }
+      const seasonFallback = page.season ?? explicitSeasonNumberFromTitle(detail.title);
+      if (detail.episodes && detail.episodes.length) {
+        store.upsertPages(detail.episodes.map(ep => {
+          const season = ep.season ?? seasonFallback ?? 1;
+          return {
+            url: `${page.url.split('#')[0]}#s=${season}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
+            site: page.site, contentId: args.id, season, episode: ep.episode,
+            episodeTitle: ep.title, status: 200
+          };
+        }));
+      }
+      store.upsertContent({ ...row, title: row.title, type: meta.type,
+        poster: row.poster || detail.poster, background: row.background || detail.background,
+        synopsis: row.synopsis || detail.synopsis, genres: row.genres?.length ? row.genres : detail.genres });
+    } catch (err) {
+      log.error(page.site, 'meta-extract', String(err).slice(0, 300));
     }
   }
+  const eps = store.episodesFor(args.id);
+  const refreshed = store.getContent(args.id);
+  if (refreshed) Object.assign(meta, toMeta(refreshed));
 
   if (eps && eps.length) {
     const seen = new Set();

@@ -26,6 +26,8 @@ class DleAdapter {
     this.cfg = siteCfg;
     this.baseUrl = (siteCfg.baseUrl || '').replace(/\/+$/, '');
     this.episodesApi = episodesApi;
+    this._discoveryCache = { url: null, ts: 0 };
+    this.cookies = '';
   }
   get enabled() { return !!(this.cfg.enabled && this.baseUrl && !/EXEMPLE/i.test(this.baseUrl)); }
 
@@ -55,7 +57,7 @@ class DleAdapter {
           if (/facebook|twitter|instagram|youtube|google|paypal|patreon/i.test(host)) continue;
           const score = (/stream|film|french|flix|vod|cinem|watch|play/i.test(u) ? 1 : 0);
           candidates.push({ url: u, score });
-        } catch {}
+        } catch { }
       }
       candidates.sort((a, b) => b.score - a.score);
       if (candidates.length) {
@@ -78,10 +80,23 @@ class DleAdapter {
     try { return new URL(decode(href), this.baseUrl + '/').href; } catch { return null; }
   }
 
+  adoptResponseBase(responseUrl) {
+    try {
+      const finalUrl = new URL(responseUrl);
+      if (!['http:', 'https:'].includes(finalUrl.protocol)) return;
+      const finalBase = finalUrl.origin;
+      if (new URL(this.baseUrl).origin === finalBase) return;
+      const previousBase = this.baseUrl;
+      this.baseUrl = finalBase;
+      this.cfg.baseUrl = finalBase;
+      log.info(this.siteKey, 'redirect', `Domaine source redirigé : ${previousBase} -> ${finalBase}`);
+    } catch {}
+  }
+
   async ajaxSearch(query, retry = true) {
     const url = this.baseUrl + '/engine/ajax/search.php';
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 10000); // 10s max (was 20s)
+    const t = setTimeout(() => ctrl.abort(), 4500);
     try {
       const res = await fetch(url, {
         method: 'POST', signal: ctrl.signal, redirect: 'follow',
@@ -94,10 +109,13 @@ class DleAdapter {
         },
         body: 'query=' + encodeURIComponent(query) + '&page=1'
       });
+      // fetch suit les redirections HTTP. Adopte la cible avant de résoudre
+      // les URL relatives renvoyées dans le HTML de recherche.
+      this.adoptResponseBase(res.url);
       const text = await res.text().catch(() => '');
       clearTimeout(t);
       if (text.includes('Verification de votre navigateur') && retry) {
-        extractCookie(text);
+        this.cookies = extractCookie(text, this.cookies);
         return this.ajaxSearch(query, false);
       }
       return { ok: res.ok, status: res.status, text };
@@ -132,6 +150,8 @@ class DleAdapter {
   }
 
   async search(query) {
+    if (!this.baseUrl) await this.ensureBaseUrl();
+    if (!this.baseUrl) return [];
     log.info(this.siteKey, 'search', `Searching "${query}" on ${this.baseUrl}`);
     const r = await this.ajaxSearch(query);
     if (!r.ok) throw new Error('HTTP ' + r.status + ' recherche ' + this.siteKey);

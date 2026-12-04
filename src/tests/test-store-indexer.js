@@ -2,7 +2,8 @@
 
 const assert = require('node:assert/strict');
 const store = require('../store');
-const { indexResult, searchIndex, pagesForContent } = require('../indexer');
+const { indexResult, searchIndex, pagesForContent, canonicalSeriesTitle } = require('../indexer');
+const { explicitSeasonNumberFromTitle } = require('../utils/episodes');
 
 module.exports = function (runner) {
   const { test } = runner;
@@ -48,6 +49,30 @@ module.exports = function (runner) {
       const c = store.getContent(id);
       assert.ok(c);
       assert.strictEqual(c.title, 'Indexed Movie');
+    });
+
+    test('les saisons et spéciaux partagent une série canonique', () => {
+      assert.equal(canonicalSeriesTitle('One-Punch Man - Saison 2'), 'One-Punch Man');
+      assert.equal(canonicalSeriesTitle('One Punch Man - Specials'), 'One Punch Man');
+      assert.equal(explicitSeasonNumberFromTitle('One Punch Man'), null);
+      assert.equal(explicitSeasonNumberFromTitle('One Punch Man - Saison 3'), 3);
+      assert.equal(explicitSeasonNumberFromTitle('One Punch Man - Specials'), 0);
+      const base = `test:series-${Date.now()}`;
+      const seasons = [
+        ['One Punch Man - Saison 1', 's1'],
+        ['One Punch Man - Saison 2', 's2'],
+        ['One Punch Man - Specials', 'sp']
+      ].map(([title, slug]) => indexResult('series-test', {
+        title, url: `https://example.test/${base}-${slug}`, type: 'series',
+        poster: `https://example.test/${slug}.jpg`, episodes: []
+      }, 'series'));
+      assert.equal(new Set(seasons).size, 1);
+      assert.equal(indexResult('series-test', { title: 'One-Punch Man - Saison 1', url: `https://example.test/${base}-hyphen`, type: 'series' }, 'series'), seasons[0]);
+      assert.equal(store.getContent(seasons[0]).title, 'One-Punch Man');
+      assert.ok(store.getContent(seasons[0]).poster);
+      const pages = pagesForContent(seasons[0]);
+      assert.deepEqual(new Set(pages.map(page => page.season)), new Set([0, 1, 2]));
+      assert.ok(store.getContent(seasons[0]).poster);
     });
 
     test('searchIndex trouve un contenu indexé', () => {

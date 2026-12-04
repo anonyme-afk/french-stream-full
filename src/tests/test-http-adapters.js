@@ -5,6 +5,7 @@ const http = require('node:http');
 const { fetchText, headCheck } = require('../http');
 const { DleAdapter } = require('../adapters/dle');
 const { detectContentType } = require('../adapters/movies');
+const { AnimeAdapter } = require('../adapters/anime');
 
 module.exports = function (runner) {
   const { test } = runner;
@@ -86,6 +87,21 @@ module.exports = function (runner) {
       assert.strictEqual(detectContentType('<div id="serie-config" data-news-id="42"></div>'), 'series');
       assert.strictEqual(detectContentType('<div id="film-data" data-newsid="43"></div>'), 'movie');
       assert.strictEqual(detectContentType('<main>autre</main>'), null);
+    });
+
+    test('une fiche anime reste une série si son API épisodes est vide', async () => {
+      await startServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><head><meta property="og:image" content="/poster.jpg"></head><body><h1>Anime Test</h1><div id="serie-config" data-news-id="42"></div></body></html>');
+      });
+      try {
+        const anime = new AnimeAdapter('anime-test', { baseUrl: `http://127.0.0.1:${port}`, enabled: true });
+        const detail = await anime.extractContent(`http://127.0.0.1:${port}/42-anime-test.html`);
+        assert.equal(detail.type, 'series');
+        assert.deepEqual(detail.episodes, []);
+      } finally {
+        await stopServer();
+      }
     });
 
     test('DleAdapter.parseSearchItems extrait un résultat valide', () => {

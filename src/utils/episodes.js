@@ -1,11 +1,14 @@
 'use strict';
 
-function seasonNumberFromTitle(title) {
+function explicitSeasonNumberFromTitle(title) {
   const text = String(title || '');
-  const specialSuffix = /(?:^|[\s\-–—:()[\]])(?:special episodes?|specials?|episodes?\s+sp[eé]ciaux|sp[eé]cial(?:e|es)?|oavs?|ovas?|bonus|hors[-\s]s[eé]rie)\s*[)\]]?\s*$/i;
-  if (specialSuffix.test(text)) return 0;
+  if (/(?:^|[\s\-–—:()[\]])(?:special episodes?|specials?|episodes?\s+sp[eé]ciaux|sp[eé]cial(?:e|es)?|oavs?|ovas?|bonus|hors[-\s]s[eé]rie)\s*[)\]]?\s*$/i.test(text)) return 0;
   const explicit = text.match(/\b(?:season|saison)\s*(\d+)\b/i);
-  return explicit ? Number.parseInt(explicit[1], 10) : 1;
+  return explicit ? Number.parseInt(explicit[1], 10) : null;
+}
+
+function seasonNumberFromTitle(title) {
+  return explicitSeasonNumberFromTitle(title) ?? 1;
 }
 
 function episodeNumberFromKey(key, season = 1) {
@@ -43,4 +46,4 @@ function filterEpisodeSources(sources, { season, episode, version } = {}) {
   });
 }
 
-module.exports = { seasonNumberFromTitle, episodeNumberFromKey, episodeCoordinatesFromKey, episodeLabel, filterEpisodeSources };
+module.exports = { seasonNumberFromTitle, explicitSeasonNumberFromTitle, episodeNumberFromKey, episodeCoordinatesFromKey, episodeLabel, filterEpisodeSources };

@@ -5,6 +5,8 @@ const http = require('node:http');
 const { resolveDirectStream } = require('../streams');
 const { probeStream } = require('../probe');
 const { resolveEmbed } = require('../embed-resolver');
+const { makeDirectStream } = require('../stream-builder');
+const { uniqueContentPages } = require('../stream-builder');
 
 module.exports = function (runner) {
   const { test } = runner;
@@ -110,15 +112,31 @@ module.exports = function (runner) {
     });
 
     test('objet stream direct a notWebReady:false et pas de proxyHeaders', () => {
-      const stream = {
-        name: 'Test', title: 'Test',
-        url: 'https://cdn.test/video.mp4',
-        behaviorHints: { notWebReady: false }
-      };
+      const stream = makeDirectStream('Test', '', 'CDN', 'HD', 'https://cdn.test/video.mp4', 'fr', '', null, null);
       assert.strictEqual(stream.behaviorHints.notWebReady, false);
       assert.strictEqual(stream.behaviorHints.proxyHeaders, undefined);
       assert.ok(stream.url);
       assert.strictEqual(stream.externalUrl, undefined);
+      assert.strictEqual(stream.behaviorHints.filename, 'video.mp4');
+    });
+
+    test('les pages de saisons sont dédupliquées sans supprimer les saisons distinctes', () => {
+      const pages = uniqueContentPages([
+        { url: 'https://anime.test/serie#s=1&ep=1', season: 1 },
+        { url: 'https://anime.test/serie#s=1&ep=2', season: 1 },
+        { url: 'https://anime.test/serie-saison-2', season: 2 },
+        { url: 'https://anime.test/serie-specials', season: 0 }
+      ]);
+      assert.equal(pages.length, 3);
+      assert.deepEqual(new Set(pages.map(page => page.season)), new Set([0, 1, 2]));
+    });
+
+    test('HLS et flux nécessitant des en-têtes sont marqués non prêts pour le web', () => {
+      const hls = makeDirectStream('Test', '', 'CDN', 'HD', 'https://cdn.test/master.m3u8', 'fr', '', null, null);
+      const protectedMp4 = makeDirectStream('Test', '', 'CDN', 'HD', 'https://cdn.test/video.mp4', 'fr', '', null, { request: { Referer: 'https://player.test/' } });
+      assert.strictEqual(hls.behaviorHints.notWebReady, true);
+      assert.strictEqual(protectedMp4.behaviorHints.notWebReady, true);
+      assert.ok(protectedMp4.behaviorHints.proxyHeaders);
     });
 
     test('objet stream externe a notWebReady:true et externalUrl', () => {

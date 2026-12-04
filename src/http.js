@@ -60,12 +60,13 @@ async function fetchText(url, opts = {}) {
           ...(opts.headers || {})
         }
       });
-      clearTimeout(t);
       try {
         const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : res.headers.get('set-cookie');
         if (sc) jarSet(host, sc);
       } catch {}
-      const text = await res.text().catch(() => '');
+      // Garder le délai actif jusqu'à réception du corps, pas seulement des en-têtes.
+      const text = await res.text();
+      clearTimeout(t);
       releaseSlot();
       return { status: res.status, url: res.url, text, headers: res.headers, ok: res.ok };
     } catch (e) {

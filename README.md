@@ -21,7 +21,11 @@ Le manifeste partagé se trouve dans `src/manifest.js` et sert aux deux points d
 
 Les épisodes spéciaux sont exposés comme saison 0 dans Stremio. Les clés `S00E01`, `OVA`, `OAV`, `bonus` et les titres de fiches marqués « Specials » sont reconnus pour que la sélection d’un spécial retrouve ses propres sources.
 
-Le domaine films/séries n’est pas figé dans `config/sites.json` : au premier accès, l’add-on suit le lien « Regarder en streaming » publié par la page relais configurée, vérifie que le domaine répond, puis le conserve comme dernière adresse valide avec une durée de cache courte. Si la découverte échoue, il réutilise cette dernière adresse. L’identifiant Stremio et l’adresse du manifeste restent stables ; un changement de domaine source ne demande donc pas de réinstaller l’add-on.
+Les fiches de saison d’une même série sont regroupées sous une seule entrée Stremio, y compris les spéciaux en saison 0. Les posters et informations déjà trouvés sont conservés lorsqu’une autre saison complète la fiche. Une page de saison reste liée à ses épisodes : une demande S02E03 interroge la saison 2 au lieu de confondre l’épisode 3 d’une autre saison.
+
+Quand un hébergeur expose un lien direct MP4 ou HLS, l’add-on le transmet à Stremio sans réencoder la vidéo. Pour HLS, il garde la playlist maître afin que le lecteur choisisse la qualité disponible. Certains lecteurs exigent des en-têtes ou refusent les requêtes provenant du serveur ; dans ce cas l’add-on propose aussi la page du lecteur en solution de repli. La lecture native dépend donc des capacités et protections de l’hébergeur. Il n’y a pas de conversion vidéo par Render, ce qui évite une copie du flux, une perte de qualité et le délai d’un transcodage.
+
+Le domaine films/séries n’est pas figé dans `config/sites.json` : l’add-on suit au démarrage le lien publié par la page relais et garde la dernière adresse en mémoire pendant cinq minutes. Il ne dépend pas d’un fichier local pour retrouver le domaine. Sur Render gratuit, qui peut supprimer les fichiers lors d’un redémarrage, il refait donc la découverte depuis la page relais après chaque redémarrage. Si cette page est indisponible au démarrage, le catalogue films/séries ne peut pas être retrouvé jusqu’à ce qu’elle réponde.
 
 ## Lancer en local
 

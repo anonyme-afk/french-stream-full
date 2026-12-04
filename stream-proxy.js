@@ -12,18 +12,21 @@ const { buildStreams, resolveDirectStream, parseContentVideoId } = require('./sr
 const { MovieSeriesAdapter } = require('./src/adapters/movies');
 const { AnimeAdapter } = require('./src/adapters/anime');
 const store = require('./src/store');
-const { indexResult, searchIndex, pagesForContent } = require('./src/indexer');
+const { indexResult, pagesForContent } = require('./src/indexer');
 const { loadSites } = require('./src/config');
 const { fetchText } = require('./src/http');
 const { catalogScore, isMatch } = require('./src/utils/normalize');
 const { discoverMovieSeriesBase, getDiscoveryStatus } = require('./src/site-discovery');
 const log = require('./src/logger');
 const { createManifest } = require('./src/manifest');
+const { explicitSeasonNumberFromTitle } = require('./src/utils/episodes');
+const { uniqueContentPages } = require('./src/stream-builder');
 // ══════════════════════════════════════════════════════════════════════════════
 // CACHE EN MÉMOIRE VIVE (optimisation Render)
 // ══════════════════════════════════════════════════════════════════════════════
 
 const RESOLUTION_CACHE_TTL_MS = 10 * 60 * 1000;
+const RESOLUTION_CACHE_MAX = 500;
 const resolutionCache = new Map();
 
 function getCachedResolution(id) {
@@ -34,6 +37,9 @@ function getCachedResolution(id) {
 }
 
 function setCachedResolution(id, data) {
+  if (!resolutionCache.has(id) && resolutionCache.size >= RESOLUTION_CACHE_MAX) {
+    resolutionCache.delete(resolutionCache.keys().next().value);
+  }
   resolutionCache.set(id, { data, ts: Date.now() });
 }
 
@@ -45,6 +51,8 @@ const SITES = loadSites();
 const adapters = {};
 if (SITES.animeSite && SITES.animeSite.enabled) adapters.anime = new AnimeAdapter('anime', SITES.animeSite);
 if (SITES.movieSeriesSite && SITES.movieSeriesSite.enabled) adapters.movies = new MovieSeriesAdapter('movies', SITES.movieSeriesSite);
+// Précharge le domaine dynamique pendant le démarrage du service Render.
+discoverMovieSeriesBase(SITES, adapters).catch(() => {});
 
 // ══════════════════════════════════════════════════════════════════════════════
 // CACHE IMDB ID → nom (évite les re-requêtes Cinemeta)
@@ -63,6 +71,9 @@ async function getImdbName(imdbId, type) {
       const d = JSON.parse(res.text);
       if (d && d.meta) {
         const entry = { name: d.meta.name, meta: d.meta, ts: Date.now() };
+        if (imdbNameCache.size >= 1000 && !imdbNameCache.has(key)) {
+          imdbNameCache.delete(imdbNameCache.keys().next().value);
+        }
         imdbNameCache.set(key, entry);
         return entry;
       }
@@ -89,36 +100,60 @@ function toMeta(row) {
 }
 
 async function searchAll(query, type) {
-  await discoverMovieSeriesBase(SITES, adapters);
+  // Attend la découverte serveur avant d'appeler le domaine films/séries.
+  // La découverte est gardée en mémoire et ne dépend pas du disque Render.
+  const discoveryPromise = discoverMovieSeriesBase(SITES, adapters);
   const found = new Map();
-  for (const r of searchIndex(query, type)) found.set(r.id, { row: r, score: catalogScore(query, r.title, type, { candYear: r.year }) });
-  const adapterEntries = Object.entries(adapters).filter(([key]) => !(type === 'movie' && key === 'anime'));
+  const adapterEntries = Object.entries(adapters);
   const promises = adapterEntries.map(async ([key, ad]) => {
     try {
-      const live = await ad.search(query);
-      const results = [];
-      for (const item of live) {
-        const s = catalogScore(query, item.title, type, { candYear: item.year });
-        if (!isMatch(query, item.title, { candYear: item.year })) continue;
-        const assignedType = type === 'movie' ? 'movie' : (item.title.match(/film/i) ? 'movie' : 'series');
-        const id = indexResult(key, { ...item, type: assignedType }, type);
-        const row = store.getContent(id);
-        results.push({ id, row, score: s });
+      if (key === 'movies') {
+        const status = await discoveryPromise;
+        if (!status.ok || !ad.baseUrl) throw new Error(status.error || 'Domaine films/séries introuvable');
       }
-      return results;
+      const live = await ad.search(query);
+      const candidates = live.map(item => ({
+        item,
+        score: catalogScore(query, item.title, type, { candYear: item.year })
+      })).filter(({ item }) => isMatch(query, item.title, { candYear: item.year }))
+        .sort((a, b) => b.score - a.score).slice(0, 8);
+      const results = await Promise.all(candidates.map(async ({ item, score }) => {
+        let actualType = item.type || 'series';
+        if (key === 'movies' && typeof ad.detectContentType === 'function') {
+          actualType = await ad.detectContentType(item.url);
+          if (!actualType) return null;
+        } else if (/\bfilm\b/i.test(item.title || '')) {
+          actualType = 'movie';
+        }
+        if (actualType !== type) return null;
+        const id = indexResult(key, { ...item, type: actualType }, type);
+        const row = store.getContent(id);
+        return { id, row, score };
+      })).then(items => items.filter(Boolean));
+      return { ok: true, results };
     } catch (e) {
       log.error(key, 'search', String(e).slice(0, 300), { query });
-      return [];
+      return { ok: false, error: String(e).slice(0, 300) };
     }
   });
-  const allResults = await Promise.allSettled(promises);
+  // Limite l'attente réseau et distingue une panne d'une recherche sans résultat.
+  const allResults = await Promise.race([
+    Promise.allSettled(promises),
+    new Promise(resolve => setTimeout(() => resolve(null), 15000))
+  ]);
+  if (!allResults) throw new Error('Délai dépassé : aucun site source n’a confirmé la recherche.');
+  let successfulSources = 0;
+  let failedSources = 0;
   for (const r of allResults) {
     if (r.status === 'fulfilled') {
-      for (const item of r.value) {
+      if (r.value.ok) successfulSources++;
+      else failedSources++;
+      for (const item of r.value.results || []) {
         if (!found.has(item.id)) found.set(item.id, { row: item.row, score: item.score });
       }
-    }
+    } else failedSources++;
   }
+  if (!successfulSources || (failedSources && !found.size)) throw new Error('Les sites sources n’ont pas tous répondu ; impossible de confirmer une recherche sans résultat.');
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 30);
 }
 
@@ -149,16 +184,7 @@ const builder = new addonBuilder(manifest);
 
 builder.defineCatalogHandler(async (args) => {
   const q = (args.extra && args.extra.search) || '';
-  if (!q) {
-    const list = store.contentsByType(args.type);
-    if (list.length === 0) {
-      seedCatalog().catch(() => {});
-      const seedQuery = args.type === 'movie' ? 'Gladiator' : 'Naruto';
-      const initial = await searchAll(seedQuery, args.type);
-      return { metas: initial.map((r) => toMeta(r.row)) };
-    }
-    return { metas: list.map(toMeta) };
-  }
+  if (!q.trim()) return { metas: [] };
   const res = await searchAll(q, args.type);
   return { metas: res.map((r) => toMeta(r.row)) };
 });
@@ -180,44 +206,38 @@ builder.defineMetaHandler(async (args) => {
   if (!row) return { meta: null };
   const meta = toMeta(row);
   const pages = pagesForContent(args.id);
-  let eps = store.episodesFor(args.id);
-
-  // Vérifie le type réel des fiches ambiguës (les résultats DLE peuvent contenir films et séries).
-  if (pages.length && (meta.type === 'movie' || (meta.type === 'series' && (!eps || !eps.length)))) {
-    const page = pages[0];
+  // Extraire toutes les fiches distinctes : chaque saison/spécial peut avoir
+  // sa propre URL, tout en étant regroupée sous le même contenu Stremio.
+  for (const page of uniqueContentPages(pages)) {
     const ad = adapters[page.site];
-    if (ad) {
-      try {
-        const detail = await ad.extractContent(page.url);
-        if (detail && (detail.type === 'movie' || detail.type === 'series') && detail.type !== meta.type) {
-          row.type = detail.type;
-          meta.type = detail.type;
-          store.upsertContent({ ...row, type: detail.type });
-        }
-        if (detail && detail.episodes && detail.episodes.length) {
-          store.upsertPages(detail.episodes.map(ep => ({
-            url: `${page.url}#s=${ep.season ?? 1}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
-            site: page.site,
-            contentId: args.id,
-            season: ep.season ?? 1,
-            episode: ep.episode,
-            episodeTitle: ep.title,
-            status: 200
-          })));
-          eps = store.episodesFor(args.id);
-        }
-        // Enrich metadata from detail
-        if (detail.poster && !row.poster) {
-          store.upsertContent({ ...row, poster: detail.poster });
-        }
-        if (detail.synopsis && !row.synopsis) {
-          store.upsertContent({ ...row, synopsis: detail.synopsis });
-        }
-      } catch (err) {
-        log.error(page.site, 'meta-extract', String(err).slice(0, 300));
+    if (!ad) continue;
+    try {
+      const detail = await ad.extractContent(page.url.split('#')[0]);
+      if (!detail) continue;
+      if (detail.type === 'series' && meta.type !== 'series') {
+        row.type = 'series'; meta.type = 'series';
       }
+      const seasonFallback = page.season ?? explicitSeasonNumberFromTitle(detail.title);
+      if (detail.episodes && detail.episodes.length) {
+        store.upsertPages(detail.episodes.map(ep => {
+          const season = ep.season ?? seasonFallback ?? 1;
+          return {
+            url: `${page.url.split('#')[0]}#s=${season}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
+            site: page.site, contentId: args.id, season, episode: ep.episode,
+            episodeTitle: ep.title, status: 200
+          };
+        }));
+      }
+      store.upsertContent({ ...row, title: row.title, type: meta.type,
+        poster: row.poster || detail.poster, background: row.background || detail.background,
+        synopsis: row.synopsis || detail.synopsis, genres: row.genres?.length ? row.genres : detail.genres });
+    } catch (err) {
+      log.error(page.site, 'meta-extract', String(err).slice(0, 300));
     }
   }
+  const eps = store.episodesFor(args.id);
+  const refreshed = store.getContent(args.id);
+  if (refreshed) Object.assign(meta, toMeta(refreshed));
 
   if (eps && eps.length) {
     const seen = new Set();
