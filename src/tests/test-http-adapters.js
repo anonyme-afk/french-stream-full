@@ -104,6 +104,15 @@ module.exports = function (runner) {
       }
     });
 
+    test('recherche anime accepte les variantes d’images et conserve l’affiche des spéciaux', () => {
+      const anime = new AnimeAdapter('anime-test', { baseUrl: 'https://anime.test', enabled: true });
+      const html = `<div class='search-item' onclick="location.href='/42-specials.html'"><div class='search-poster'><img src='https://images.test/special.jpg' alt='Anime - Specials' loading='lazy'></div><div class='search-info'><div class='search-title'>Anime - Specials (2024)</div></div></div>`;
+      const items = anime.parseSearchItems(html);
+      assert.equal(items.length, 1);
+      assert.equal(items[0].title, 'Anime - Specials');
+      assert.equal(items[0].poster, 'https://images.test/special.jpg');
+    });
+
     test('DleAdapter.parseSearchItems extrait un résultat valide', () => {
       const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
       const sample = `<div class='search-item' onclick="location.href='/1498756-naruto-test-2025.html'"><div class='search-poster'><img src='https://image.tmdb.org/t/p/w500/x.jpg' alt='Naruto Test' loading='lazy'></div><div class='search-info'><div class='search-title'>Naruto Test (2025)</div></div></div>`;

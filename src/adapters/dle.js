@@ -4,6 +4,7 @@
 // Timeout réduit + cookie tracking auto + gestion anti-bot.
 const { fetchText } = require('../http');
 const log = require('../logger');
+const { searchVariantsWithFallback, searchHasLanguageSuffix, norm } = require('../utils/normalize');
 
 function decode(s) {
   return (s || '').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\\'/g, "'").trim();
@@ -152,12 +153,32 @@ class DleAdapter {
   async search(query) {
     if (!this.baseUrl) await this.ensureBaseUrl();
     if (!this.baseUrl) return [];
-    log.info(this.siteKey, 'search', `Searching "${query}" on ${this.baseUrl}`);
-    const r = await this.ajaxSearch(query);
-    if (!r.ok) throw new Error('HTTP ' + r.status + ' recherche ' + this.siteKey);
-    const items = this.parseSearchItems(r.text);
-    const seen = new Set();
-    return items.filter((o) => !seen.has(o.url) && seen.add(o.url)).slice(0, 20);
+    const variants = searchVariantsWithFallback(query);
+    const batch = async (variant) => {
+      const r = await this.ajaxSearch(variant);
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' recherche ' + this.siteKey);
+      return { status: r.status, text: r.text, items: this.parseSearchItems(r.text) };
+    };
+    let response;
+    let firstError = null;
+    for (const variant of variants.slice(0, searchHasLanguageSuffix(query) ? variants.length : 1)) {
+      try {
+        log.info(this.siteKey, `Searching "${variant}" on ${this.baseUrl}`);
+        response = await batch(variant);
+        if (response.items.length) break;
+        if (/trop de requêtes|too many requests/i.test(response.text)) break;
+      } catch (error) { firstError ||= error; }
+    }
+    if (!response && firstError) throw firstError;
+    const found = new Map((response?.items || []).map(item => [item.url, item]));
+    const queryNorm = norm(query).replace(/[^a-z0-9]/g, '');
+    return [...found.values()].sort((a, b) => {
+      const aTitle = norm(a.title).replace(/[^a-z0-9]/g, '');
+      const bTitle = norm(b.title).replace(/[^a-z0-9]/g, '');
+      const aExact = aTitle.startsWith(queryNorm) ? 1 : 0;
+      const bExact = bTitle.startsWith(queryNorm) ? 1 : 0;
+      return bExact - aExact;
+    }).slice(0, 20);
   }
 
   newsId(pageUrl) {

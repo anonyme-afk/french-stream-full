@@ -1,34 +1,9 @@
 'use strict';
-// Stockage JSON zero-dependance (remplace better-sqlite3 qui exige un build C++).
-// Contenus stables (durables) SEPARES des liens temporaires (cache court).
-const fs = require('fs');
-const path = require('path');
+// Données de travail en mémoire uniquement : toute recherche repart des sites
+// sources et aucun catalogue, épisode ou lien n'est écrit sur le disque.
+const store = { contents: {}, pages: {}, episodes: [], streamCache: {}, diagnostics: [], crawlLog: [] };
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
-const DB_PATH = path.join(DATA_DIR, 'fsf.json');
-
-let store = { contents: {}, pages: {}, episodes: [], streamCache: {}, diagnostics: [], crawlLog: [] };
-try {
-  if (fs.existsSync(DB_PATH)) store = { ...store, ...JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) };
-} catch {}
-// Les URL de flux sont temporaires; ne pas réutiliser celles d'un ancien processus.
-store.streamCache = {};
-
-let savePending = false;
-
-function save() {
-  if (savePending) return;
-  savePending = true;
-  setTimeout(() => {
-    try {
-      const persistent = { ...store };
-      delete persistent.streamCache;
-      fs.writeFileSync(DB_PATH, JSON.stringify(persistent));
-    } catch {}
-    savePending = false;
-  }, 1000);
-}
+function save() {} // Conserve l'interface d'écriture sans persistance locale.
 
 const { norm } = require('./utils/normalize');
 
@@ -42,6 +17,21 @@ function upsertContent(c) {
   };
   save();
   return c.id;
+}
+
+function upsertEpisode(contentId, video) {
+  if (!contentId || video?.season == null || video?.episode == null) return;
+  let existing = store.episodes.find((item) => item.contentId === contentId && Number(item.season) === Number(video.season) && Number(item.episode) === Number(video.episode));
+  if (!existing) {
+    existing = { contentId, season: Number(video.season), episode: Number(video.episode), title: video.title || null, poster: video.poster || video.thumbnail || null, pageUrl: video.pageUrl || null };
+    store.episodes.push(existing);
+  } else {
+    existing.title = existing.title || video.title || null;
+    existing.poster = existing.poster || video.poster || video.thumbnail || null;
+    existing.pageUrl = existing.pageUrl || video.pageUrl || null;
+  }
+  save();
+  return existing;
 }
 
 function upsertPage(p, persist = true) {
@@ -58,8 +48,11 @@ function upsertPage(p, persist = true) {
     for (const url of legacy) delete store.pages[url];
   }
   if (p.contentId && p.season != null && p.episode != null) {
+    if (p.episodePoster) {
+      upsertEpisode(p.contentId, { season: p.season, episode: p.episode, title: p.episodeTitle, poster: p.episodePoster, pageUrl: p.url });
+    }
     if (!store.episodes.find((e) => e.contentId === p.contentId && e.season === p.season && e.episode === p.episode)) {
-      store.episodes.push({ contentId: p.contentId, season: p.season, episode: p.episode, title: p.episodeTitle || null, pageUrl: p.url });
+      store.episodes.push({ contentId: p.contentId, season: p.season, episode: p.episode, title: p.episodeTitle || null, poster: p.episodePoster || null, pageUrl: p.url });
     }
   }
   if (persist) save();
@@ -99,4 +92,4 @@ function setCache(pageUrl, data) {
   store.streamCache[pageUrl] = { ...data, verifiedAt: Date.now() };
 }
 
-module.exports = { DB_PATH, upsertContent, upsertPage, upsertPages, getContent, contentsByType, episodesFor, allContents, logDiag, logCrawl, getCache, setCache, store };
+module.exports = { upsertContent, upsertEpisode, upsertPage, upsertPages, getContent, contentsByType, episodesFor, allContents, logDiag, logCrawl, getCache, setCache, store };

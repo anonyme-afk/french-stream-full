@@ -144,5 +144,5 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
       }
     } catch (e) { console.log('ERREUR:', String(e).slice(0, 500)); }
   }
-  console.log('\nDiagnostics stockes : data/fsf.json (diagnostics) + data/french-stream-full.log');
+  console.log('\nDiagnostics runtime: data/french-stream-full.log');
 })();

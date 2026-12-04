@@ -19,6 +19,24 @@ class AnimeAdapter extends DleAdapter {
     super(siteKey, siteCfg, '/engine/ajax/manga_episodes_api.php?id=');
   }
 
+  parseSearchItems(html) {
+    const items = [];
+    const re = /<div\s+class='search-item'\s+onclick="location\.href='([^']+)'"[^>]*>([\s\S]{0,1200}?)<div\s+class='search-title'>([^<]+)<\/div>/gi;
+    for (const match of String(html || '').matchAll(re)) {
+      const img = match[2].match(/<img\b([^>]*)>/i)?.[1] || '';
+      const attrs = Object.fromEntries([...img.matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)].map(m => [m[1].toLowerCase(), decode(m[3])]));
+      const rawUrl = attrs['data-src'] || attrs['data-lazy-src'] || attrs['data-original'] || attrs.src || attrs['srcset']?.split(',')[0]?.trim().split(/\s+/)[0];
+      const fullTitle = decode(match[3]);
+      const year = Number((fullTitle.match(/\(((?:19|20)\d{2})\)\s*$/) || [])[1]) || null;
+      const title = fullTitle.replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '').trim();
+      const url = this.abs(match[1]);
+      if (!url || !title) continue;
+      items.push({ title, url, poster: rawUrl ? this.abs(rawUrl) : null, year, type: 'series' });
+    }
+    if (items.length) return items;
+    return super.parseSearchItems(html);
+  }
+
   async extractContent(pageUrl) {
     const r = await fetchText(pageUrl, { site: this.siteKey });
     if (!r.ok) throw new Error('HTTP ' + r.status + ' sur ' + pageUrl);
@@ -30,7 +48,7 @@ class AnimeAdapter extends DleAdapter {
     const title = decode((h.match(/<h1[^>]*>([\s\S]{1,200}?)<\/h1>/i) || [])[1]?.replace(/<[^>]+>/g, '') || '')
       || meta(h, 'og:title') || decode((h.match(/<title>([\s\S]{1,150}?)<\/title>/i) || [])[1] || '').split(/[-|–]/)[0].trim();
     const seasonNumber = seasonNumberFromTitle(title);
-    const poster = meta(h, 'og:image') || (h.match(/<img[^>]+src="([^"]+)"[^>]*class="[^"]*poster/i) || [])[1] || null;
+    const poster = meta(h, 'og:image') || (h.match(/<img[^>]+(?:src|data-src|data-lazy-src|data-original)="([^"]+)"[^>]*class="[^"]*poster/i) || [])[1] || null;
     const backdrop = (h.match(/hero-backdrop[^>]*url\(['"]?(https?:[^'")]+)/i) || [])[1]
       || (h.match(/background-image:[^;]*url\(['"]?(https?:[^'")]+)/i) || [])[1]
       || null;
@@ -68,9 +86,12 @@ class AnimeAdapter extends DleAdapter {
           const coordinates = episodeCoordinatesFromKey(num, seasonNumber);
           if (!coordinates || coordinates.episode <= 0) continue;
           const { season, episode: ep } = coordinates;
-          episodes.push({ season, episode: ep, title: episodeLabel(season, ep, version), url: `${pageUrl}#s=${season}&ep=${ep}&v=${version}`, version, hosts: entry });
+          const episodePoster = typeof entry === 'object' && entry
+            ? entry.thumbnail || entry.thumb || entry.poster || entry.image || entry.img || null
+            : null;
+          episodes.push({ season, episode: ep, title: episodeLabel(season, ep, version), url: `${pageUrl}#s=${season}&ep=${ep}&v=${version}`, version, poster: episodePoster ? this.abs(episodePoster) : null, hosts: entry });
           for (const { host, url } of this.pickHosts(entry)) {
-            sources.push({ label: `${season === 0 ? 'Spécial' : 'Ep'} ${ep} ${version.toUpperCase()} • ${host}`, url, quality: 'HD', lang: version === 'vf' ? 'fr' : 'vostfr', season, episode: ep, version, host });
+            sources.push({ label: `${season === 0 ? 'Spécial' : 'Ep'} ${ep} ${version.toUpperCase()} • ${host}`, url, poster: episodePoster ? this.abs(episodePoster) : null, referer: pageUrl, quality: 'HD', lang: version === 'vf' ? 'fr' : 'vostfr', season, episode: ep, version, host });
           }
         }
       }

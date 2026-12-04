@@ -15,7 +15,7 @@ const store = require('./src/store');
 const { indexResult, pagesForContent } = require('./src/indexer');
 const { loadSites } = require('./src/config');
 const { fetchText } = require('./src/http');
-const { catalogScore, isMatch } = require('./src/utils/normalize');
+const { searchVariantsWithFallback, bestSearchMatch, searchHasLanguageSuffix } = require('./src/utils/normalize');
 const { discoverMovieSeriesBase, getDiscoveryStatus } = require('./src/site-discovery');
 const log = require('./src/logger');
 const { createManifest } = require('./src/manifest');
@@ -111,12 +111,13 @@ async function searchAll(query, type) {
         const status = await discoveryPromise;
         if (!status.ok || !ad.baseUrl) throw new Error(status.error || 'Domaine films/séries introuvable');
       }
-      const live = await ad.search(query);
-      const candidates = live.map(item => ({
-        item,
-        score: catalogScore(query, item.title, type, { candYear: item.year })
-      })).filter(({ item }) => isMatch(query, item.title, { candYear: item.year }))
-        .sort((a, b) => b.score - a.score).slice(0, 8);
+      let candidates = [];
+      const variants = searchVariantsWithFallback(query);
+      for (const variant of variants.slice(0, searchHasLanguageSuffix(query) ? variants.length : 1)) {
+        const batch = await ad.search(variant);
+        candidates = bestSearchMatch(variant, batch, type).slice(0, 8);
+        if (candidates.length) break;
+      }
       const results = await Promise.all(candidates.map(async ({ item, score }) => {
         let actualType = item.type || 'series';
         if (key === 'movies' && typeof ad.detectContentType === 'function') {
@@ -155,21 +156,6 @@ async function searchAll(query, type) {
   }
   if (!successfulSources || (failedSources && !found.size)) throw new Error('Les sites sources n’ont pas tous répondu ; impossible de confirmer une recherche sans résultat.');
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 30);
-}
-
-let seedingStarted = false;
-async function seedCatalog() {
-  if (seedingStarted) return;
-  seedingStarted = true;
-  const popular = [
-    { q: 'Gladiator', t: 'movie' }, { q: 'Dune', t: 'movie' }, { q: 'Inception', t: 'movie' },
-    { q: 'Avengers', t: 'movie' }, { q: 'Oppenheimer', t: 'movie' }, { q: 'Interstellar', t: 'movie' },
-    { q: 'Naruto', t: 'series' }, { q: 'One Piece', t: 'series' }, { q: 'Breaking Bad', t: 'series' },
-    { q: 'Game of Thrones', t: 'series' }, { q: 'Stranger Things', t: 'series' }, { q: 'Attack on Titan', t: 'series' }
-  ];
-  for (const { q, t } of popular) {
-    try { await searchAll(q, t); } catch {}
-  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -219,12 +205,16 @@ builder.defineMetaHandler(async (args) => {
       }
       const seasonFallback = page.season ?? explicitSeasonNumberFromTitle(detail.title);
       if (detail.episodes && detail.episodes.length) {
+        for (const ep of detail.episodes) store.upsertEpisode(args.id, {
+          season: ep.season ?? seasonFallback ?? 1, episode: ep.episode,
+          title: ep.title, poster: ep.poster || ep.thumbnail, pageUrl: page.url.split('#')[0]
+        });
         store.upsertPages(detail.episodes.map(ep => {
           const season = ep.season ?? seasonFallback ?? 1;
           return {
             url: `${page.url.split('#')[0]}#s=${season}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
             site: page.site, contentId: args.id, season, episode: ep.episode,
-            episodeTitle: ep.title, status: 200
+            episodeTitle: ep.title, episodePoster: ep.poster || ep.thumbnail || null, status: 200
           };
         }));
       }
@@ -249,6 +239,7 @@ builder.defineMetaHandler(async (args) => {
       meta.videos.push({
         id: `${args.id}:${e.season}:${e.episode}`,
         title: e.title || `Episode ${e.episode}`,
+        thumbnail: e.poster || row.poster || undefined,
         season: e.season,
         episode: e.episode
       });
@@ -320,6 +311,108 @@ const addonInterface = builder.getInterface();
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const publicDir = path.join(__dirname, 'public');
+
+const HLS_ALLOWED_HOSTS = new Set(['vidzy.org', 'v6.vidzy.org', 'v7.vidzy.org', 'v8.vidzy.org']);
+function safeMediaUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && HLS_ALLOWED_HOSTS.has(url.hostname.toLowerCase()) ? url : null;
+  } catch { return null; }
+}
+function playlistSignature(url, referer) {
+  const crypto = require('crypto');
+  return crypto.createHmac('sha256', process.env.STREAM_PROXY_SECRET || process.env.BASE_URL || 'fsf-ephemeral-key')
+    .update(`${url.href}\n${referer}`).digest('hex');
+}
+
+function rewriteHlsPlaylist(playlist, playlistUrl, referer) {
+  const baseUrl = process.env.BASE_URL || 'https://french-stream-full.onrender.com';
+  const toRelay = (value) => {
+    let target;
+    try { target = safeMediaUrl(new URL(value, playlistUrl).href); } catch { return value; }
+    if (!target) return value;
+    const sig = playlistSignature(target, referer);
+    return new URL(`/stream-hls?src=${encodeURIComponent(target.href)}&referer=${encodeURIComponent(referer)}&sig=${sig}`, baseUrl).href;
+  };
+  return String(playlist)
+    .replace(/^(?!#)([^\s]+)$/gm, (line) => toRelay(line))
+    .replace(/\bURI="([^"]+)"/g, (all, uri) => `URI="${toRelay(uri)}"`);
+}
+
+function isVidzyReferer(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && (url.hostname === 'vidzy.org' || url.hostname.endsWith('.vidzy.org'));
+  } catch { return false; }
+}
+
+app.get('/stream-hls', async (req, res) => {
+  const referer = String(req.query.referer || '');
+  let upstreamUrl = safeMediaUrl(String(req.query.src || ''));
+  if (!upstreamUrl || !isVidzyReferer(referer)) return res.sendStatus(400);
+  if (!req.query.sig && upstreamUrl.pathname.toLowerCase().endsWith('.m3u8')) {
+    let body;
+    try { body = await fetch(upstreamUrl, { headers: { Referer: referer, Origin: new URL(referer).origin, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36' }, signal: AbortSignal.timeout(8000) }); }
+    catch { return res.sendStatus(502); }
+    if (!body.ok) return res.sendStatus(body.status);
+    const playlist = await body.text();
+    if (!playlist.includes('#EXTM3U')) return res.sendStatus(415);
+    const rewritten = rewriteHlsPlaylist(playlist, upstreamUrl, referer);
+    res.set({ 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }).send(rewritten);
+    return;
+  }
+  const sig = String(req.query.sig || '');
+  const expected = playlistSignature(upstreamUrl, referer);
+  const crypto = require('crypto');
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return res.sendStatus(403);
+  try {
+    const requestHeaders = { Referer: referer, Origin: new URL(referer).origin, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36' };
+    if (req.headers.range) requestHeaders.Range = req.headers.range;
+    const upstream = await fetch(upstreamUrl, { headers: requestHeaders, signal: AbortSignal.timeout(30000) });
+    if (!upstream.ok) return res.sendStatus(upstream.status);
+    const contentType = upstream.headers.get('content-type') || '';
+    res.set('Cache-Control', 'no-store');
+    if (/mpegurl/i.test(contentType) || /\.m3u8(?:$|\?)/i.test(upstreamUrl.href)) {
+      const body = await upstream.text();
+      const output = rewriteHlsPlaylist(body, upstreamUrl, referer);
+      res.type('application/vnd.apple.mpegurl').send(output);
+      return;
+    }
+    res.status(upstream.status);
+    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const value = upstream.headers.get(header);
+      if (value) res.set(header, value);
+    }
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+    res.set('Accept-Ranges', 'bytes');
+    if (upstream.body) require('stream').Readable.fromWeb(upstream.body).pipe(res);
+    else res.end();
+  } catch (error) {
+    if (!res.headersSent) res.status(502).send(String(error).slice(0, 120));
+    else res.destroy(error);
+  }
+});
+
+app.head('/stream-hls', async (req, res) => {
+  const { src, referer = '' } = req.query;
+  let url = safeMediaUrl(String(src || ''));
+  if (!url || !/^https:\/\/(?:[\w-]+\.)*vidzy\.(?:org|net)\//i.test(String(referer))) return res.sendStatus(400);
+  try {
+    const upstream = await fetch(url, { method: 'HEAD', headers: { Referer: String(referer), Origin: new URL(String(referer)).origin, 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(6000) });
+    res.status(upstream.status);
+    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const value = upstream.headers.get(header);
+      if (value) res.set(header, value);
+    }
+    return res.end();
+  } catch { return res.sendStatus(502); }
+});
+
+app.options('/stream-hls', (req, res) => {
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', 'Access-Control-Allow-Headers': 'Range, Content-Type', 'Access-Control-Max-Age': '600' });
+  res.sendStatus(204);
+});
 
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');

@@ -48,22 +48,23 @@ function directFilename(url) {
   }
 }
 
-function nativeMediaUrl(url) {
+function nativeMediaType(url) {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' && /\.(?:mp4|m3u8|mpd)(?:$|[?#])/i.test(parsed.href);
-  } catch {
-    return false;
-  }
+    if (/\.m3u8(?:$|[?#])/i.test(parsed.href)) return 'hls';
+    if (/\.mpd(?:$|[?#])/i.test(parsed.href)) return 'dash';
+    return 'mp4';
+  } catch { return null; }
 }
 
-function makeDirectStream(title, epTag, hostName, quality, directUrl, lang, sourceReferer, bingeGroup, proxyHeaders) {
+function makeDirectStream(title, epTag, hostName, quality, directUrl, lang, sourceReferer, bingeGroup, proxyHeaders, extraHints = {}) {
   const parsed = (() => { try { return new URL(directUrl); } catch { return null; } })();
   const filename = directFilename(directUrl);
   const behaviorHints = {
     notWebReady: !!proxyHeaders || !parsed || parsed.protocol !== 'https:' || !/\.mp4$/i.test(parsed.pathname),
     ...(bingeGroup ? { bingeGroup } : {}),
     ...(filename ? { filename } : {}),
+    ...extraHints,
   };
   if (proxyHeaders) {
     behaviorHints.proxyHeaders = proxyHeaders;
@@ -74,6 +75,19 @@ function makeDirectStream(title, epTag, hostName, quality, directUrl, lang, sour
     url: directUrl,
     behaviorHints,
   };
+}
+
+function nativeHlsHints(url, referer) {
+  try {
+    const parsed = new URL(url);
+    return {
+      request: {
+        Referer: referer || `${parsed.origin}/`,
+        Origin: parsed.origin,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
+      }
+    };
+  } catch { return undefined; }
 }
 
 function makeExternalStream(title, epTag, hostName, quality, externalUrl, lang, bingeGroup) {
@@ -140,44 +154,32 @@ async function buildStreams(pages, want = {}, ctx = {}) {
         const epT = epTag(s, want);
         const bingeGroup = s.season && s.episode ? `${s.site || ''}:${s.season}:${s.episode}` : null;
         const sourceReferer = /^https?:\/\//i.test(p.url) ? p.url : ref;
+        const selectedReferer = s.referer || sourceReferer;
 
         try {
-          const isDirectMedia = nativeMediaUrl(s.url);
+          const directType = nativeMediaType(s.url);
+          const isDirectMedia = !!directType;
           const direct = isDirectMedia
-            ? { url: s.url, streamType: s.url.includes('.m3u8') ? 'hls' : 'mp4' }
+            ? { url: s.url, streamType: directType }
             : await resolveDirectStream(s.url, sourceReferer);
           if (direct && direct.url) {
-            const probe = await probeStream(direct.url, sourceReferer);
+            const probe = await probeStream(direct.url, selectedReferer);
             if (probe.isTooSmall) {
               log.warn(p.site, 'stream-filter', `Filtre dummy: ${direct.url} (${probe.reason || ''})`);
               return null;
             }
-            if (probe.compatible) {
-              const proxyHeaders = isDirectMedia ? null : {
-                request: {
-                  Referer: s.url,
-                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
-                }
-              };
+            if (probe.compatible && probe.streamType !== 'dash') {
+              const proxyHeaders = isDirectMedia
+                ? (direct.streamType === 'hls' ? nativeHlsHints(direct.url, selectedReferer) : { request: { Referer: selectedReferer, 'User-Agent': 'Mozilla/5.0' } })
+                : { request: { Referer: s.url, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36' } };
               // Conserver la playlist HLS maître pour laisser Stremio choisir
               // la meilleure qualité disponible selon le réseau/lecteur.
-              const playableUrl = direct.streamType === 'hls' ? direct.url : (probe.variantUrl || direct.url);
-              return makeDirectStream(title, epT, hn, s.quality, playableUrl, lang, sourceReferer, bingeGroup, proxyHeaders);
-            }
-            if (!probe.isTooSmall && nativeMediaUrl(direct.url)) {
-              // Certains hébergeurs refusent les sondes du serveur mais
-              // autorisent le lecteur Stremio. On fournit le flux direct en
-              // premier et garde la page du lecteur en secours.
-              const proxyHeaders = {
-                request: {
-                  Referer: isDirectMedia ? sourceReferer : s.url,
-                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
-                }
-              };
-              return [
-                makeDirectStream(title, epT, hn, s.quality, direct.url, lang, sourceReferer, bingeGroup, proxyHeaders),
-                makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup)
-              ];
+              const playableUrl = direct.streamType === 'hls' ? (probe.variantUrl || direct.url) : direct.url;
+              const streamHints = direct.streamType === 'hls'
+                ? { ...proxyHeaders, response: { 'Access-Control-Allow-Origin': '*' } }
+                : proxyHeaders;
+              return makeDirectStream(title, epT, hn, s.quality, playableUrl, lang, sourceReferer, bingeGroup, streamHints,
+                isDirectMedia ? { proxyReason: 'direct-stream-requires-referer' } : {});
             }
           }
 
@@ -189,20 +191,9 @@ async function buildStreams(pages, want = {}, ctx = {}) {
           try {
             const embedded = await resolveEmbed(s.url, { referer: sourceReferer });
             if (embedded && embedded.url) {
-              const probe = await probeStream(embedded.url, s.url);
-              if (!probe.compatible && !probe.isTooSmall && nativeMediaUrl(embedded.url)) {
-                const proxyHeaders = {
-                  request: {
-                    Referer: s.url,
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
-                  }
-                };
-                return [
-                  makeDirectStream(title, epT, hn, s.quality, embedded.url, lang, sourceReferer, bingeGroup, proxyHeaders),
-                  makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup)
-                ];
-              }
-              if (!probe.compatible || probe.isTooSmall) {
+              const embedReferer = /vidzy\./i.test(s.url) ? s.url : selectedReferer;
+              const probe = await probeStream(embedded.url, embedReferer);
+              if (!probe.compatible || probe.isTooSmall || probe.streamType === 'dash') {
                 return makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup);
               }
               const proxyHeaders = {
@@ -211,8 +202,18 @@ async function buildStreams(pages, want = {}, ctx = {}) {
                   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36'
                 }
               };
-              const playableUrl = embedded.streamType === 'hls' ? embedded.url : (probe.variantUrl || embedded.url);
-              return makeDirectStream(title, epT, hn, s.quality, playableUrl, lang, sourceReferer, bingeGroup, proxyHeaders);
+              const playableUrl = embedded.streamType === 'hls' ? (probe.variantUrl || embedded.url) : embedded.url;
+              const hlsHeaders = embedded.streamType === 'hls'
+                ? { request: { Referer: s.url, Origin: new URL(s.url).origin, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36' }, response: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } }
+                : proxyHeaders;
+              if (embedded.streamType === 'hls' && /vidzy\./i.test(s.url)) {
+                const hlsGatewayUrl = new URL('/stream-hls', process.env.BASE_URL || 'https://french-stream-full.onrender.com');
+                hlsGatewayUrl.searchParams.set('src', embedded.url);
+                hlsGatewayUrl.searchParams.set('referer', embedReferer);
+                return makeDirectStream(title, epT, hn, s.quality, hlsGatewayUrl.href, lang, sourceReferer, bingeGroup,
+                  { request: { 'User-Agent': 'Mozilla/5.0' } }, { proxyReason: 'hls-gateway' });
+              }
+              return makeDirectStream(title, epT, hn, s.quality, playableUrl, lang, sourceReferer, bingeGroup, hlsHeaders);
             }
           } catch (e) {
             log.warn(p.site, 'resolve-embed', `Fail embed ${s.url}: ${String(e).slice(0, 100)}`);

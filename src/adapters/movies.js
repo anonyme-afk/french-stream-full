@@ -109,9 +109,12 @@ class MovieSeriesAdapter extends DleAdapter {
             const coordinates = episodeCoordinatesFromKey(num, seasonNumber);
             if (!coordinates || coordinates.episode <= 0) continue;
             const { season, episode: ep } = coordinates;
-            episodes.push({ season, episode: ep, title: episodeLabel(season, ep, version), url: `${pageUrl}#s=${season}&ep=${ep}&v=${version}`, version, hosts: entry });
+            const episodePoster = typeof entry === 'object' && entry
+              ? entry.thumbnail || entry.thumb || entry.poster || entry.image || entry.img || null
+              : null;
+            episodes.push({ season, episode: ep, title: episodeLabel(season, ep, version), url: `${pageUrl}#s=${season}&ep=${ep}&v=${version}`, version, poster: episodePoster ? this.abs(episodePoster) : null, hosts: entry });
             for (const { host, url } of this.pickHosts(entry)) {
-              sources.push({ label: `${season === 0 ? 'Spécial' : 'Ep'} ${ep} ${version.toUpperCase()} • ${host}`, url, quality: 'HD', lang: version === 'vf' ? 'fr' : version, season, episode: ep, version, host });
+              sources.push({ label: `${season === 0 ? 'Spécial' : 'Ep'} ${ep} ${version.toUpperCase()} • ${host}`, url, poster: episodePoster ? this.abs(episodePoster) : null, referer: pageUrl, quality: 'HD', lang: version === 'vf' ? 'fr' : version, season, episode: ep, version, host });
             }
           }
         }

@@ -60,6 +60,21 @@ module.exports = function (runner) {
       }
     });
 
+    test('probeStream refuse une playlist HLS dont le segment est inaccessible', async () => {
+      await startServer((req, res) => {
+        if (req.url === '/playlist.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          res.end('#EXTM3U\n#EXTINF:180.0,\n/missing.ts\n#EXT-X-ENDLIST');
+        } else { res.writeHead(403); res.end(); }
+      });
+      try {
+        const r = await probeStream(`http://127.0.0.1:${port}/playlist.m3u8`, `http://127.0.0.1:${port}/player`);
+        assert.equal(r.streamType, 'hls');
+        assert.equal(r.compatible, false);
+        assert.match(r.reason, /segment HTTP 403/);
+      } finally { await stopServer(); }
+    });
+
     test('probeStream filtre un HLS trop court (<120s)', async () => {
       await startServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });

@@ -20,10 +20,13 @@ function contentId(site, url, type, title) {
 }
 
 function episodePagesForItem(item, site, id) {
-  return (Array.isArray(item.episodes) ? item.episodes : []).map(ep => ({
+  return (Array.isArray(item.episodes) ? item.episodes : []).map(ep => {
+    store.upsertEpisode(id, { season: ep.season, episode: ep.episode, title: ep.title, poster: ep.poster || ep.thumbnail, pageUrl: item.url });
+    return ({
       url: `${item.url}#s=${ep.season ?? 1}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
-      site, contentId: id, season: ep.season, episode: ep.episode, episodeTitle: ep.title, status: 200
-  }));
+      site, contentId: id, season: ep.season, episode: ep.episode, episodeTitle: ep.title, episodePoster: ep.poster || ep.thumbnail || null, status: 200
+    });
+  });
 }
 
 function indexResult(site, item, type) {

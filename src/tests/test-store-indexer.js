@@ -64,12 +64,14 @@ module.exports = function (runner) {
         ['One Punch Man - Specials', 'sp']
       ].map(([title, slug]) => indexResult('series-test', {
         title, url: `https://example.test/${base}-${slug}`, type: 'series',
-        poster: `https://example.test/${slug}.jpg`, episodes: []
+        poster: `https://example.test/${slug}.jpg`, episodes: [{ season: slug === 'sp' ? 0 : Number(slug.slice(1)), episode: 1, title: 'Episode 1', poster: `https://example.test/${slug}-episode.jpg` }]
       }, 'series'));
       assert.equal(new Set(seasons).size, 1);
       assert.equal(indexResult('series-test', { title: 'One-Punch Man - Saison 1', url: `https://example.test/${base}-hyphen`, type: 'series' }, 'series'), seasons[0]);
       assert.equal(store.getContent(seasons[0]).title, 'One-Punch Man');
       assert.ok(store.getContent(seasons[0]).poster);
+      assert.equal(store.episodesFor(seasons[0]).length, 3);
+      assert.equal(store.episodesFor(seasons[0]).find(ep => ep.season === 0).poster, 'https://example.test/sp-episode.jpg');
       const pages = pagesForContent(seasons[0]);
       assert.deepEqual(new Set(pages.map(page => page.season)), new Set([0, 1, 2]));
       assert.ok(store.getContent(seasons[0]).poster);

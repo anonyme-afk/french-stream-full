@@ -21,9 +21,13 @@ Le manifeste partagé se trouve dans `src/manifest.js` et sert aux deux points d
 
 Les épisodes spéciaux sont exposés comme saison 0 dans Stremio. Les clés `S00E01`, `OVA`, `OAV`, `bonus` et les titres de fiches marqués « Specials » sont reconnus pour que la sélection d’un spécial retrouve ses propres sources.
 
+La recherche conserve le texte saisi, puis essaie des variantes sans suffixe de langue (par exemple « English », « Français », `VF` ou `VOSTFR`) quand la première requête ne retourne rien. Chaque recherche interroge les catalogues distants; les métadonnées de la réponse sont gardées uniquement en mémoire pendant l'exécution et aucun index ni catalogue n'est écrit sur disque. Le préchargement automatique des titres populaires est désactivé.
+
 Les fiches de saison d’une même série sont regroupées sous une seule entrée Stremio, y compris les spéciaux en saison 0. Les posters et informations déjà trouvés sont conservés lorsqu’une autre saison complète la fiche. Une page de saison reste liée à ses épisodes : une demande S02E03 interroge la saison 2 au lieu de confondre l’épisode 3 d’une autre saison.
 
-Quand un hébergeur expose un lien direct MP4 ou HLS, l’add-on le transmet à Stremio sans réencoder la vidéo. Pour HLS, il garde la playlist maître afin que le lecteur choisisse la qualité disponible. Certains lecteurs exigent des en-têtes ou refusent les requêtes provenant du serveur ; dans ce cas l’add-on propose aussi la page du lecteur en solution de repli. La lecture native dépend donc des capacités et protections de l’hébergeur. Il n’y a pas de conversion vidéo par Render, ce qui évite une copie du flux, une perte de qualité et le délai d’un transcodage.
+Quand un hébergeur expose un lien direct MP4 ou HLS, l’add-on le transmet à Stremio sans réencoder la vidéo. Pour HLS, le relais Render réécrit les playlists et relaie les segments avec les en-têtes d’origine et les requêtes `Range`; il ne met pas les médias en cache ni sur disque. La playlist est contrôlée avec au moins une variante et un segment avant d’être annoncée comme lisible. Pour Vidzy, la piste audio française est privilégiée quand le fournisseur la publie. Les lecteurs externes restent proposés si le flux direct est inaccessible ou expiré. Il n’y a pas de conversion vidéo par Render, ce qui évite une perte de qualité et le délai d’un transcodage.
+
+Les métadonnées des épisodes réutilisent l’affiche de la saison quand le site ne publie pas une miniature propre à l’épisode; une miniature d’épisode est jointe à la vidéo Stremio si la source en fournit une.
 
 Le domaine films/séries n’est pas figé dans `config/sites.json` : l’add-on suit au démarrage le lien publié par la page relais et garde la dernière adresse en mémoire pendant cinq minutes. Il ne dépend pas d’un fichier local pour retrouver le domaine. Sur Render gratuit, qui peut supprimer les fichiers lors d’un redémarrage, il refait donc la découverte depuis la page relais après chaque redémarrage. Si cette page est indisponible au démarrage, le catalogue films/séries ne peut pas être retrouvé jusqu’à ce qu’elle réponde.
 
@@ -57,7 +61,7 @@ Ce contrôle vérifie localement les identifiants d’épisodes et la déduplica
 - `src/adapters/movies.js` : recherche de films et séries, fiches, épisodes et sources.
 - `src/adapters/anime.js` : recherche anime, fiches, épisodes et sources.
 - `src/streams.js` : extraction, résolution, contrôle et assemblage des flux Stremio.
-- `src/indexer.js` et `src/store.js` : index de recherche et stockage/cache.
+- `src/indexer.js` et `src/store.js` : mise en forme des résultats distants et cache temporaire en mémoire, sans index sur disque.
 - `stream-proxy.js` : serveur utilisé par Render (`npm start`).
 - `addon.js` : serveur de développement local (`npm run dev`).
 - `config/sites.json` : configuration des sites utilisés par les adaptateurs.

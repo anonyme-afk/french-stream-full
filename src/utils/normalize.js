@@ -26,6 +26,103 @@ function norm(s) {
     .replace(/\s+/g, ' ').trim();
 }
 
+const LANGUAGE_ALIASES = new Map([
+  ['english', 'en'], ['anglais', 'en'], ['eng', 'en'], ['englishlanguage', 'en'],
+  ['french', 'fr'], ['francais', 'fr'], ['français', 'fr'], ['francese', 'fr'], ['frances', 'fr'],
+  ['german', 'de'], ['allemand', 'de'], ['deutsch', 'de'],
+  ['spanish', 'es'], ['espagnol', 'es'], ['espanol', 'es'],
+  ['italian', 'it'], ['italien', 'it'],
+  ['portuguese', 'pt'], ['portugais', 'pt'],
+  ['japanese', 'ja'], ['japonais', 'ja'],
+  ['arabic', 'ar'], ['arabe', 'ar'],
+  ['russian', 'ru'], ['russe', 'ru'],
+  ['chinese', 'zh'], ['chinois', 'zh'], ['vf', 'fr'], ['vo', 'ja'], ['vostfr', 'ja'], ['vost', 'ja'], ['subbed', 'en'], ['dubbed', 'en'], ['vff', 'fr'], ['truefrench', 'fr'], ['vfq', 'fr'], ['vosteng', 'ja'], ['jap', 'ja'], ['multi', 'multi'], ['multilangue', 'multi'],
+  ['jp', 'ja'], ['jpn', 'ja'], ['ita', 'it'], ['esp', 'es'], ['latino', 'es'], ['castellano', 'es'], ['cn', 'zh'], ['ara', 'ar'], ['rus', 'ru'],
+  ['dub vf', 'fr'], ['vost', 'ja'], ['vostfr', 'ja'], ['sub espanol', 'es'], ['multi audio', 'en'],
+  ['en', 'en'], ['fr', 'fr'], ['de', 'de'], ['es', 'es'], ['it', 'it'], ['pt', 'pt'], ['ja', 'ja'], ['ar', 'ar'], ['ru', 'ru'], ['zh', 'zh'],
+  ['jp', 'ja'], ['jpn', 'ja'], ['ita', 'it'], ['esp', 'es'], ['ara', 'ar'], ['rus', 'ru'], ['cn', 'zh'],
+  ['cast', 'es']
+]);
+
+function searchVariants(query) {
+  const original = String(query || '').trim();
+  const variants = [original];
+  let base = original;
+  const suffixPattern = /\s*(?:\[([^\]]{2,24})\]|\(([^)]{2,24})\)|[-–—:]\s*([a-z -]{2,24})|\s+([a-z -]{2,24}))\s*$/i;
+  const genericTypeFreeOriginal = base.replace(/\b(?:film|movie|anime|series|s[eé]rie|streaming)\b/gi, '').replace(/\s+/g, ' ').trim();
+  if (genericTypeFreeOriginal && norm(genericTypeFreeOriginal) !== norm(base)) variants.push(genericTypeFreeOriginal.toLowerCase());
+  const allWords = [...LANGUAGE_ALIASES.keys()].sort((a, b) => b.length - a.length);
+  base = base.replace(/\s*\(((?:19|20)\d{2})\)\s*$/i, '').trim();
+  if (base !== original) variants.push(base);
+  const genericTypeFree = base.replace(/\b(?:film|movie|anime|series|s[eé]rie|streaming)\b/gi, '').replace(/\s+/g, ' ').trim();
+  if (genericTypeFree && norm(genericTypeFree) !== norm(base)) variants.push(genericTypeFree);
+  for (let i = 0; i < 3; i++) {
+    const tail = allWords.find(word => new RegExp(`(?:\\s+|[-–—:]\\s*|\\[|\\()${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\]|\\))?$`, 'i').test(base));
+    const match = base.match(suffixPattern);
+    const suffix = match?.slice(1).find(Boolean)?.trim() || (tail ? base.slice(base.toLowerCase().lastIndexOf(tail)) : null);
+    const language = suffix ? LANGUAGE_ALIASES.get(norm(suffix.replace(/[\[\]()]/g, ''))) : null;
+    const isYear = suffix && /^(?:19|20)\d{2}(?:\s*[-–—]\s*(?:19|20)\d{2})?$/.test(suffix);
+    const isSeason = suffix && /^(?:saison|season)\s*\d+$/i.test(suffix);
+    if (!suffix || (!language && !isYear && !isSeason)) break;
+    const cutAt = match?.index ?? base.toLowerCase().lastIndexOf(suffix.toLowerCase());
+    base = base.slice(0, cutAt).trim();
+    if (!base) break;
+    variants.push(base);
+    if (language) variants.push(`${base} ${language}`, `${base} [${language}]`, `${base} (${language})`);
+  }
+  const rawTag = base.match(/\s*\[?(VF|VOSTFR|VOST|VO|FR|EN|DE|ES|IT|PT|JA|JP|AR|RU|ZH|JPN|ITA|ESP|ARA|RUS|CN)\]?\s*$/i)?.[1];
+  if (rawTag) {
+    base = base.replace(/\s*\[?(?:VF|VOSTFR|VOST|VO|FR|EN|DE|ES|IT|PT|JA|JP|AR|RU|ZH|JPN|ITA|ESP|ARA|RUS|CN)\]?\s*$/i, '').trim();
+    variants.push(base);
+    const language = LANGUAGE_ALIASES.get(norm(rawTag));
+    if (language) variants.push(`${base} ${language}`, `${base} [${language}]`, `${base} (${language})`);
+  }
+  return [...new Set(variants)].filter(value => value.toLowerCase() !== original.toLowerCase() || value === original);
+}
+
+function normalizedSearchKey(value) {
+  return norm(value).replace(/[^a-z0-9]/g, '');
+}
+
+function searchVariantsWithFallback(query) {
+  return searchVariants(query);
+}
+
+function searchMatch(query, candidate, type, opts = {}) {
+  return searchVariants(query).some(variant => isMatch(variant, candidate, opts)) ||
+    searchVariants(query).some(variant => {
+      const q = normalizedSearchKey(variant);
+      const title = normalizedSearchKey(candidate);
+      if (q.length < 4 || !title.includes(q)) return false;
+      const words = norm(candidate).split(/\s+/).filter(Boolean);
+      const queryWords = norm(variant).split(/\s+/).filter(Boolean);
+      const isTokenSequence = queryWords.length > 1 && words.some((_, index) => words.slice(index, index + queryWords.length).join('') === queryWords.join(''));
+      return (type !== 'movie' || title.startsWith(q) || title.includes(`film${q}`) || title.includes(`${q}film`)) &&
+        (title.startsWith(q) || isTokenSequence);
+    });
+}
+
+function searchScore(query, candidate, type, opts = {}) {
+  return Math.max(...searchVariants(query).map(variant => catalogScore(variant, candidate, type, opts)));
+}
+
+function searchHasLanguageSuffix(query) {
+  const variants = searchVariants(query);
+  const languagePattern = /(?:\[[^\]]+\]|\([^)]{2,24}\)|[-–—:]\s*[a-z -]{2,24}|\s+(?:vf|vostfr|vost|vo|fr|en|de|es|it|pt|ja|jp|ar|ru|zh|english|anglais|french|fran(?:cais|çais)|german|allemand|spanish|espagnol))\s*$/i;
+  const suffix = query.match(languagePattern)?.[0] || '';
+  const rawTag = /\b(?:vff|truefrench|vfq|vosteng|jpn|ita|esp|ara|rus|cn|jp|cast|latino|castellano|multi|multilangue)\b/i.test(suffix);
+  return !!suffix && /[a-z]/i.test(suffix) && !/^\s*\((?:19|20)\d{2}\)\s*$/.test(suffix) &&
+    (rawTag || /english|anglais|french|fran(?:cais|çais)|german|allemand|spanish|espagnol|vff|truefrench|vfq|vostfr|vosteng|vost|vo|vf|dub|sub|japanese|japonais|italian|italien|portuguese|portugais|arabic|arabe|russian|russe|chinese|chinois|\[(?:en|fr|de|es|it|pt|ja|jp|ar|ru|zh)\]|\((?:en|fr|de|es|it|pt|ja|jp|ar|ru|zh)\)/i.test(suffix)) &&
+    variants.some(variant => normalizedSearchKey(variant) !== normalizedSearchKey(query) && norm(variant).length < norm(query).length);
+}
+
+function bestSearchMatch(query, items, type, opts = {}) {
+  return searchVariants(query).map(variant => {
+    const matches = (items || []).filter(item => searchMatch(variant, item.title, type, { ...opts, candYear: item.year }));
+    return matches.map(item => ({ item, score: catalogScore(variant, item.title, type, { ...opts, candYear: item.year }) }));
+  }).flat().sort((a, b) => b.score - a.score);
+}
+
 // Levenshtein simple
 function lev(a, b) {
   a = norm(a); b = norm(b);
@@ -96,4 +193,4 @@ function parseSeasonEpisode(text) {
   return { season: 1, episode: null };
 }
 
-module.exports = { norm, lev, score, catalogScore, isMatch, parseSeasonEpisode };
+module.exports = { norm, lev, score, catalogScore, isMatch, parseSeasonEpisode, searchVariants, searchVariantsWithFallback, searchMatch, searchScore, bestSearchMatch, searchHasLanguageSuffix };

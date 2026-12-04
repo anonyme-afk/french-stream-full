@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { norm, lev, score, isMatch, catalogScore, parseSeasonEpisode } = require('../utils/normalize');
+const { norm, lev, score, isMatch, catalogScore, parseSeasonEpisode, searchVariantsWithFallback, searchMatch } = require('../utils/normalize');
 const { filterEpisodeSources } = require('../utils/episodes');
 
 module.exports = function (runner) {
@@ -33,6 +33,23 @@ module.exports = function (runner) {
     test('isMatch refuse en dessous du seuil 0.72', () => {
       assert.strictEqual(isMatch('The Matrix', 'A Glitch in the Matrix'), false);
       assert.strictEqual(isMatch('naruto', 'Naruto Shippuden'), true);
+    });
+
+    test('recherche retire les noms de langue et les mots de type facultatifs', () => {
+      assert.ok(searchVariantsWithFallback('You Can See Everything (English)').includes('You Can See Everything'));
+      assert.ok(searchVariantsWithFallback('One Piece VF').includes('One Piece'));
+      assert.ok(searchVariantsWithFallback('Dune film').includes('dune'));
+      assert.equal(searchMatch('You Can See Everything (English)', 'You Can See Everything', 'movie'), true);
+      assert.equal(searchMatch('The Matrix', 'A Glitch in the Matrix', 'movie'), false);
+    });
+
+    test('recherche normale ne répète pas les requêtes sans annotation de langue', () => {
+      const { searchHasLanguageSuffix } = require('../utils/normalize');
+      assert.equal(searchHasLanguageSuffix('Dune'), false);
+      assert.equal(searchHasLanguageSuffix('Dune (2024)'), false);
+      assert.equal(searchHasLanguageSuffix('Dune film'), false);
+      assert.equal(searchHasLanguageSuffix('Dune (English)'), true);
+      assert.equal(searchHasLanguageSuffix('One Piece VF'), true);
     });
 
     test('catalogScore bonus saison pour type series', () => {

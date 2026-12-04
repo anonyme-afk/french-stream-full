@@ -20,7 +20,7 @@ const store = require('./src/store');
 const { indexResult, pagesForContent } = require('./src/indexer');
 const { AnimeAdapter } = require('./src/adapters/anime');
 const { MovieSeriesAdapter } = require('./src/adapters/movies');
-const { catalogScore, isMatch } = require('./src/utils/normalize');
+const { searchVariantsWithFallback, bestSearchMatch, searchHasLanguageSuffix } = require('./src/utils/normalize');
 const { fetchText } = require('./src/http');
 const log = require('./src/logger');
 const { buildStreams, resolveDirectStream, parseContentVideoId } = require('./src/streams');
@@ -108,13 +108,13 @@ async function searchAll(query, type) {
         const status = await discoveryPromise;
         if (!status.ok || !ad.baseUrl) throw new Error(status.error || 'Domaine films/séries introuvable');
       }
-      const live = await ad.search(query);
-      const candidates = live.map((item) => ({
-        item,
-        score: catalogScore(query, item.title, type, { candYear: item.year })
-      })).filter(({ item }) => isMatch(query, item.title, { candYear: item.year }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 8);
+      let candidates = [];
+      const variants = searchVariantsWithFallback(query);
+      for (const variant of variants.slice(0, searchHasLanguageSuffix(query) ? variants.length : 1)) {
+        const batch = await ad.search(variant);
+        candidates = bestSearchMatch(variant, batch, type).slice(0, 8);
+        if (candidates.length) break;
+      }
       return (await Promise.all(candidates.map(async ({ item, score }) => {
         // Chaque catalogue interroge toutes les sources, puis classe la fiche.
         let actualType = item.type || 'series';
@@ -156,22 +156,6 @@ async function searchAll(query, type) {
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 30);
 }
 
-// ─── Seeding populaire en arrière-plan ───
-let seedingStarted = false;
-async function seedCatalog() {
-  if (seedingStarted) return;
-  seedingStarted = true;
-  const popular = [
-    { q: 'Gladiator', t: 'movie' }, { q: 'Dune', t: 'movie' }, { q: 'Inception', t: 'movie' },
-    { q: 'Avengers', t: 'movie' }, { q: 'Oppenheimer', t: 'movie' }, { q: 'Interstellar', t: 'movie' },
-    { q: 'Naruto', t: 'series' }, { q: 'One Piece', t: 'series' }, { q: 'Breaking Bad', t: 'series' },
-    { q: 'Game of Thrones', t: 'series' }, { q: 'Stranger Things', t: 'series' }, { q: 'Attack on Titan', t: 'series' }
-  ];
-  for (const { q, t } of popular) {
-    try { await searchAll(q, t); } catch {}
-  }
-}
-
 // ═══════════════════════════════════════════════════════════════
 //  CATALOG HANDLER
 // ═══════════════════════════════════════════════════════════════
@@ -211,12 +195,16 @@ builder.defineMetaHandler(async (args) => {
       }
       const seasonFallback = page.season ?? explicitSeasonNumberFromTitle(detail.title);
       if (detail.episodes && detail.episodes.length) {
+        for (const ep of detail.episodes) store.upsertEpisode(args.id, {
+          season: ep.season ?? seasonFallback ?? 1, episode: ep.episode,
+          title: ep.title, poster: ep.poster || ep.thumbnail, pageUrl: page.url.split('#')[0]
+        });
         store.upsertPages(detail.episodes.map(ep => {
           const season = ep.season ?? seasonFallback ?? 1;
           return {
             url: `${page.url.split('#')[0]}#s=${season}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
             site: page.site, contentId: args.id, season, episode: ep.episode,
-            episodeTitle: ep.title, status: 200
+            episodeTitle: ep.title, episodePoster: ep.poster || ep.thumbnail || null, status: 200
           };
         }));
       }
@@ -241,6 +229,7 @@ builder.defineMetaHandler(async (args) => {
       meta.videos.push({
         id: `${args.id}:${e.season}:${e.episode}`,
         title: e.title || `Episode ${e.episode}`,
+        thumbnail: e.poster || row.poster || undefined,
         season: e.season,
         episode: e.episode
       });
@@ -372,6 +361,4 @@ app.listen(PORT, () => {
   console.log(`  Health   : http://127.0.0.1:${PORT}/health`);
   console.log(`  Sites    : ${Object.keys(adapters).join(', ') || 'AUCUN'}`);
   console.log(`══════════════════════════════════════════════\n`);
-  // Pre-seed catalog en arrière-plan
-  setTimeout(() => seedCatalog().catch(() => {}), 2000);
 });
