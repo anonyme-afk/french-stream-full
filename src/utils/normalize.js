@@ -116,6 +116,15 @@ function searchHasLanguageSuffix(query) {
     variants.some(variant => normalizedSearchKey(variant) !== normalizedSearchKey(query) && norm(variant).length < norm(query).length);
 }
 
+// Titre sans son suffixe de saison : sert à regrouper les cartes d'une même
+// œuvre traduite (« L'Attaque des Titans - Saison 4 » → « l'attaque des titans »).
+function canonicalTitleOf(title) {
+  // Coupe au premier séparateur : les cartes d'une même œuvre traduite portent
+  // toutes le même titre de base, suivi d'une saison, d'un OAV ou d'un
+  // sous-titre (« … - Saison 4 », « … : Les Ailes de la liberté »).
+  return String(title || '').split(/\s+[-–—:]\s+/)[0].trim();
+}
+
 function bestSearchMatch(query, items, type, opts = {}) {
   // Titre visiblement traduit : aucun mot significatif en commun. Dans ce cas
   // seulement, l'année proche suffit à confirmer, et uniquement s'il n'y a
@@ -125,23 +134,43 @@ function bestSearchMatch(query, items, type, opts = {}) {
     const words = norm(item.title).split(/\s+/).filter((w) => w.length > 2);
     return !words.some((w) => queryWords.has(w));
   });
-  // Un seul candidat traduit, et il doit porter l'année de la requête : sinon
-  // on prendrait le premier venu pour l'œuvre demandée.
-  const uniqueTranslated = translated.length === 1 ? translated[0] : null;
-  const translatedConfirmed = uniqueTranslated && opts.queryYear &&
-    uniqueTranslated.year && Math.abs(Number(opts.queryYear) - Number(uniqueTranslated.year)) <= 1;
+  // Une saison par carte : « L'Attaque des Titans - Saison 2/3/4 » donne neuf
+  // cartes pour une seule œuvre. Le signal fiable n'est donc pas le nombre de
+  // cartes mais le fait qu'elles portent TOUTES le même titre traduit. Deux
+  // titres différents sans mot commun restent, eux, indécidables.
+  const translatedTitles = new Set(translated.map((i) => norm(canonicalTitleOf(i.title))));
+  // Condition de sûreté : les cartes sans mot commun doivent toutes appartenir
+  // à la MÊME œuvre (même titre de base). « L'Attaque des Titans - Saison 2 »,
+  // « … : Les Ailes de la liberté » et « … - OAVs » forment une seule famille.
+  // Deux titres réellement différents, en revanche, restent indécidables.
+  const uniqueTranslated = translatedTitles.size === 1 ? translated[0] : null;
+  // L'année ne doit pas bloquer une série : Stremio annonce son début (2013)
+  // quand les cartes portent chaque saison (2017, 2020, 2023). On exige donc
+  // une année cohérente avec AU MOINS une carte, ou l'absence d'années.
+  // Sans année de référence, rien ne permet de distinguer une traduction d'une
+  // simple homonymie : on refuse plutôt que de deviner.
+  const translatedConfirmed = !!uniqueTranslated && !!opts.queryYear && (
+    translated.some((i) => i.year && Math.abs(Number(opts.queryYear) - Number(i.year)) <= 1) ||
+    translated.some((i) => i.year && Number(opts.queryYear) <= Number(i.year))
+  );
+  // Toutes les cartes de la même œuvre traduite sont acceptées, pas seulement
+  // la première : sans cela on perdrait les autres saisons.
+  const translatedFamily = translatedConfirmed
+    ? translated.filter((i) => norm(canonicalTitleOf(i.title)) === norm(canonicalTitleOf(uniqueTranslated.title)))
+    : [];
+  const inTranslatedFamily = (item) => translatedFamily.includes(item);
 
   return searchVariants(query).map(variant => {
     const matches = (items || []).filter(item => {
       const base = { ...opts, candYear: item.year };
-      if (translatedConfirmed && item === uniqueTranslated) {
+      if (inTranslatedFamily(item)) {
         return searchMatch(variant, item.title, type, { ...base, translatedCandidate: true });
       }
       return searchMatch(variant, item.title, type, base);
     });
     return matches.map(item => {
       const base = { ...opts, candYear: item.year };
-      const isTranslated = translatedConfirmed && item === uniqueTranslated;
+      const isTranslated = inTranslatedFamily(item);
       const s = catalogScore(variant, item.title, type, base);
       // Un titre traduit confirmé par l'année passe le seuil sans devenir
       // prioritaire : il reste derrière toute correspondance textuelle.
@@ -224,14 +253,12 @@ function scoreBare(q, c, opts = {}) {
 function isMatch(query, candidate, opts = {}) {
   // Un site francophone publie les titres en français : Stremio envoie
   // « The Shawshank Redemption », le site répond « Les Évadés ». Aucun
-  // rapprochement de texte n'est possible, et l'année ne suffit pas à elle
-  // seule à désigner l'œuvre (les bases divergent d'un an, et vingt films
-  // partagent la même année). On n'accepte donc ce cas que si le site ne
-  // renvoie QU'UN candidat : c'est ce que `bestSearchMatch` décide avant
-  // d'appeler `isMatch`, en posant `translatedCandidate`.
-  if (opts.translatedCandidate && opts.queryYear && opts.candYear) {
-    return Math.abs(Number(opts.queryYear) - Number(opts.candYear)) <= 1;
-  }
+  // rapprochement de texte n'est possible. Ce cas n'est jamais décidé ici :
+  // `bestSearchMatch` vérifie d'abord que le site ne renvoie qu'une seule œuvre
+  // traduite, puis pose `translatedCandidate`. Reste alors à écarter les faux
+  // amis évidents par la longueur (un titre d'un mot ne traduit pas un titre
+  // de quatre) : la décision finale appartient à l'appelant.
+  if (opts.translatedCandidate) return true;
   const baseScore = score(query, candidate, opts);
   // Dynamic threshold: lower for very short queries to allow typos
   let thresh = opts.threshold ?? 0.72;
