@@ -43,9 +43,9 @@ function decodeFsvid(html, hostname) {
   }
 }
 
-function decodeUqload(html) {
+function decodeUqload(html, baseUrl, fallbackBase) {
   try {
-    return decodePackedVideo(html);
+    return decodePackedVideo(html, baseUrl, fallbackBase);
   } catch {
     return null;
   }
@@ -55,6 +55,10 @@ function hostnameOf(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
+function originOf(url) {
+  try { return new URL(url).origin; } catch { return ''; }
+}
+
 function asResult(foundUrl) {
   if (!foundUrl) return null;
   return { url: foundUrl, streamType: foundUrl.includes('.m3u8') ? 'hls' : 'mp4' };
@@ -62,10 +66,12 @@ function asResult(foundUrl) {
 
 function decodePage(html, url) {
   const host = hostnameOf(url);
-  // Décodeur dédié d'abord : il sait extraire des URL que la regex générique
-  // ne reconnaît pas (chaînes obfusquées, encodage propre à l'hébergeur).
+  // Les décodeurs reçoivent l'URL de la page : sans elle, un lecteur qui publie
+  // « player.file = "/hls/x.m3u8" » (chemin relatif) était perdu.
+  const base = url;
+  const fallback = originOf(url);
   if (/uqload\./i.test(host)) {
-    const found = decodeUqload(html);
+    const found = decodeUqload(html, base, fallback);
     if (found) return asResult(found);
   }
   if (/fsvid\./i.test(host)) {
@@ -76,7 +82,7 @@ function decodePage(html, url) {
     const found = decodeFsvid(html, host) || decodeFsvid(html, 'vidzy.cc') || decodeFsvid(html, 'vidzy.org');
     if (found) return asResult(found);
   }
-  return asResult(decodePackedVideo(html) || extractDirectVideoUrl(html));
+  return asResult(decodePackedVideo(html, base, fallback) || extractDirectVideoUrl(html, base, fallback));
 }
 
 async function resolveDirectStream(url, pageReferer) {

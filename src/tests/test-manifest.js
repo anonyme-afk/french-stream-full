@@ -2,7 +2,6 @@
 
 const assert = require('node:assert/strict');
 const { ADDON_ID, ADDON_VERSION, ADDON_NAME, createManifest } = require('../manifest');
-const { addonBuilder } = require('stremio-addon-sdk');
 
 module.exports = function (runner) {
   const { test } = runner;
@@ -70,6 +69,9 @@ module.exports = function (runner) {
     });
 
     await test('SDK addonBuilder peut builder une interface avec manifest cohérent', () => {
+      // Import local : le SDK tire express et router, dont le chargement est
+      // lent à froid et inutile aux autres tests de ce fichier.
+      const { addonBuilder } = require('stremio-addon-sdk');
       const builder = new addonBuilder({
         id: 'test.addon', version: '1.0.0', name: 'test', description: 'test',
         resources: ['stream'], types: ['movie', 'series'], catalogs: []

@@ -36,22 +36,30 @@ function packerWord(value, radix) {
   return packerWord(Math.floor(value / radix), radix) + packerWord(value % radix, radix);
 }
 
+// Le bloc peut être imbriqué dans un appel qui ne commence pas par « return p » :
+// on repère l'appel du packer de façon tolérante (espaces, paramètres renommés).
+const PACKER_CALL = /\)\s*\{\s*[\s\S]{0,30000}?return\s+[A-Za-z_$][\w$]*\s*\}\s*\(/;
+
 function unpack(packed) {
   try {
-    const call = /return\s+p\s*\}\s*\(/i.exec(String(packed || ''));
+    const input = String(packed || '');
+    const call = PACKER_CALL.exec(input);
     if (!call) return null;
     let i = call.index + call[0].length;
-    const skip = () => { while (/\s/.test(packed[i] || '')) i++; };
-    const readString = () => { skip(); const token = readJsString(packed, i); if (token) i = token.end; return token?.value ?? null; };
-    const readNumber = () => { skip(); const m = /^\d+/.exec(packed.slice(i)); if (!m) return null; i += m[0].length; return Number(m[0]); };
-    const comma = () => { skip(); if (packed[i] !== ',') return false; i++; return true; };
+    const skip = () => { while (/\s/.test(input[i] || '')) i++; };
+    const readString = () => { skip(); const token = readJsString(input, i); if (token) i = token.end; return token?.value ?? null; };
+    const readNumber = () => { skip(); const m = /^\d+/.exec(input.slice(i)); if (!m) return null; i += m[0].length; return Number(m[0]); };
+    const comma = () => { skip(); if (input[i] !== ',') return false; i++; return true; };
 
     const source = readString();
     if (source == null || !comma()) return null;
     const radix = readNumber();
     if (!Number.isInteger(radix) || radix < 2 || radix > 62 || !comma()) return null;
     const count = readNumber();
-    if (!Number.isInteger(count) || count < 0 || count > 10000 || !comma()) return null;
+    // La table réelle fait rarement plus de quelques milliers d'entrées ; le
+    // plafond sert seulement à écarter un faux positif, pas à refuser un packer
+    // volumineux qui reste légitime.
+    if (!Number.isInteger(count) || count < 0 || count > 100000 || !comma()) return null;
     const table = readString();
     if (table == null) return null;
     const keys = table.split('|');

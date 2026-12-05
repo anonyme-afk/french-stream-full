@@ -31,11 +31,11 @@ async function resolveEmbed(targetUrl, opts = {}) {
     const html = r.text;
 
     // 1. Liens directs .mp4 / .m3u8 bruts dans le HTML
-    const direct = extractDirectVideoUrl(html, targetUrl);
+    const direct = extractDirectVideoUrl(html, r.url || targetUrl);
     if (direct) return { url: direct, streamType: direct.includes('.m3u8') ? 'hls' : 'mp4' };
 
     // 2. Décodage P.A.C.K.E.R. (obfuscation JS courante sur les embeds)
-    const packed = decodePackedVideo(html, targetUrl);
+    const packed = decodePackedVideo(html, r.url || targetUrl);
     if (packed) return { url: packed, streamType: packed.includes('.m3u8') ? 'hls' : 'mp4' };
 
     // 3. Iframe / embed imbriqué -> résolution récursive bornée

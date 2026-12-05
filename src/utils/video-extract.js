@@ -15,20 +15,27 @@ function normalizeEscapes(html) {
     .replace(/\\x3a/gi, ':');
 }
 
+// Extension média acceptée, suivie d'une éventuelle chaîne de requête.
 const MEDIA_EXT = String.raw`\.(?:m3u8|mp4)(?:\?[^"'\s<>]*)?`;
+// Chemin relatif possible à la racine (« /hls/… »), sur le même hôte (« media/… »)
+// ou absolu. Sans cette souplesse, un lecteur qui publie « player.file = "/hls/x.m3u8" »
+// n'était jamais reconnu, alors que la majorité des embeds ne donnent pas d'URL absolue.
+const MEDIA_PATH = String.raw`((?:https?:)?\/\/[^"'\s<>]+?${MEDIA_EXT}|\/[^"'\s<>]+?${MEDIA_EXT}|(?!\/)[^"'\s<>]+?${MEDIA_EXT})`;
 
-const DIRECT_PATTERNS = [
-  // (file|src|source|hls|url) = "..." ou : "..."
-  new RegExp(String.raw`(?:file|src|source|hls|url)["']?\s*:?\s*["']([^"'\s<>]+?${MEDIA_EXT})`, 'i'),
-  // source src="..." ou player.src = "..."
-  new RegExp(String.raw`(?:source\s+src|player\.src)\s*[=(]\s*["']([^"'\s<>]+?${MEDIA_EXT})`, 'i'),
-  // jwplayer setup
-  new RegExp(String.raw`jwplayer\([^)]*\)\.setup\s*\(\s*\{[^}]*?(?:file|src)["']?\s*:\s*["']([^"']+)["']`, 'i'),
-  new RegExp(String.raw`<source[^>]+src=["']([^"']+${MEDIA_EXT})["']`, 'i'),
-  new RegExp(String.raw`<video[^>]+src=["']([^"']+${MEDIA_EXT})["']`, 'i'),
-  // URL brute dans le HTML
-  new RegExp(String.raw`(?:https?:)?//[^"'\s<>\\]+${MEDIA_EXT}`, 'i')
+// Clés de configuration d'un lecteur, sous forme « clé: "valeur" » ou « clé = "valeur" ».
+const KEYED_PATTERNS = [
+  new RegExp(String.raw`(?:file|source|hls|src|url|video_url|playlist)["']?\s*[:=]\s*["']${MEDIA_PATH}`, 'i'),
+  new RegExp(String.raw`(?:source\s+src|player\.src|jwplayer\([^)]*\)\.setup\s*\(\s*\{[^}]*?(?:file|src))["']?\s*[:=(]\s*["']${MEDIA_PATH}`, 'i')
 ];
+
+const TAG_PATTERNS = [
+  new RegExp(String.raw`<source[^>]+src=["']${MEDIA_PATH}["']`, 'i'),
+  new RegExp(String.raw`<video[^>]+src=["']${MEDIA_PATH}["']`, 'i'),
+  new RegExp(String.raw`<iframe[^>]+src=["']${MEDIA_PATH}["']`, 'i')
+];
+
+// URL brute, y compris relative à la racine.
+const RAW_PATTERN = new RegExp(String.raw`(?:https?:)?\/\/[^"'\s<>\\]+${MEDIA_EXT}|\/[^"'\s<>\\]+${MEDIA_EXT}`, 'i');
 
 // JSON de type {"sources":[{"file":"...m3u8"}]} : les crochets contiennent des
 // objets, donc [^\]]* ne suffit pas, d'où le motif non glouton borné.
@@ -37,47 +44,76 @@ const JSON_PATTERNS = [
   /"video_url"\s*:\s*"([^"]+\.m3u8[^"]*)"/i
 ];
 
-function absolutize(candidate, baseUrl) {
+/**
+ * Rend une URL candidate absolue.
+ * @param {string} candidate URL trouvée dans la page
+ * @param {string} baseUrl URL de la page d'origine (indispensable aux chemins relatifs)
+ * @param {string} fallbackBase hôte implicite du site quand la page n'est pas connue
+ */
+function absolutize(candidate, baseUrl, fallbackBase) {
   if (!candidate) return null;
-  let absolute;
+  const raw = String(candidate).trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.startsWith('//')) return `https:${raw}`;
+  const base = baseUrl || fallbackBase;
+  if (!base) return null;
   try {
-    absolute = candidate.startsWith('//')
-      ? `https:${candidate}`
-      : new URL(candidate, baseUrl || 'http://localhost/').href;
+    const resolved = new URL(raw, base).href;
+    return /^https?:\/\//i.test(resolved) ? resolved : null;
   } catch {
-    absolute = candidate.startsWith('//') ? `https:${candidate}` : candidate;
+    return null;
   }
-  return /^https?:\/\//i.test(absolute) ? absolute : null;
 }
 
-// Extrait une URL vidéo directe (.mp4 / .m3u8) depuis du HTML
-function extractDirectVideoUrl(html, baseUrl) {
+/**
+ * Extrait une URL vidéo directe (.mp4 / .m3u8) depuis du HTML.
+ * @param {string} html page du lecteur (déjà décompressée par fetchText)
+ * @param {string} [baseUrl] URL de la page, pour résoudre les chemins relatifs
+ * @param {string} [fallbackBase] origine du site si `baseUrl` manque
+ */
+function extractDirectVideoUrl(html, baseUrl, fallbackBase) {
   const normalized = normalizeEscapes(html);
 
-  for (const pattern of DIRECT_PATTERNS) {
+  for (const pattern of KEYED_PATTERNS) {
     const match = normalized.match(pattern);
     if (!match) continue;
-    const found = absolutize(match[1] || match[0], baseUrl);
+    const found = absolutize(match[1], baseUrl, fallbackBase);
+    if (found) return found;
+  }
+
+  for (const pattern of TAG_PATTERNS) {
+    const match = normalized.match(pattern);
+    if (!match) continue;
+    const found = absolutize(match[1], baseUrl, fallbackBase);
     if (found) return found;
   }
 
   for (const pattern of JSON_PATTERNS) {
     const match = normalized.match(pattern);
-    if (match && match[1]) {
-      const found = absolutize(match[1], baseUrl);
-      if (found) return found;
-    }
+    if (!match) continue;
+    const found = absolutize(match[1], baseUrl, fallbackBase);
+    if (found) return found;
+  }
+
+  const raw = normalized.match(RAW_PATTERN);
+  if (raw) {
+    const found = absolutize(raw[0], baseUrl, fallbackBase);
+    if (found) return found;
   }
 
   return null;
 }
 
-// Décode l'obfuscation P.A.C.K.E.R. et extrait l'URL vidéo
-function decodePackedVideo(html, baseUrl) {
-  const pattern = /eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,\s*d\s*\)[\s\S]{0,30000}?return\s+p\s*\}\s*\([\s\S]{0,200000}?\)\s*\)/gi;
+// Décode l'obfuscation P.A.C.K.E.R. et extrait l'URL vidéo.
+// Aucune borne de longueur sur le bloc : les pages réelles dépassent souvent
+// 200 Ko, et une borne coupait le bloc au milieu de la chaîne encodée (donc
+// l'URL devenait introuvable). `unpack` s'arrête seul sur un format inattendu.
+function decodePackedVideo(html, baseUrl, fallbackBase) {
+  const pattern = /eval\s*\(\s*function\s*\([\s\S]{0,200}?\)\s*\{[\s\S]{0,30000}?return\s+[A-Za-z_$][\w$]*\s*\}[\s\S]*?\)\s*\)/gi;
   for (const match of String(html || '').matchAll(pattern)) {
     const decoded = unpack(match[0]);
-    const mediaUrl = decoded && extractDirectVideoUrl(decoded, baseUrl);
+    const mediaUrl = decoded && extractDirectVideoUrl(decoded, baseUrl, fallbackBase);
     if (mediaUrl) return mediaUrl;
   }
   return null;

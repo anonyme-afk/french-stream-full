@@ -10,12 +10,23 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.1`
+- Version du manifeste et du projet : `2.5.2`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+## Version 2.5.2
+
+Creusage de la chaîne d’extraction des liens et de la lecture native Stremio.
+
+- **Les URL relatives sont enfin reconnues.** `extractDirectVideoUrl` acceptait un paramètre `baseUrl` que personne ne lui transmettait jamais. Résultat : un lecteur qui publie `player.file = "/hls/vid/master.m3u8"` (cas très courant) n’était pas détecté du tout, alors que la majorité des embeds ne donnent pas d’URL absolue. La page d’origine est maintenant passée au décodeur, avec repli sur l’origine de l’hôte.
+- **Motifs d’extraction élargis** : `<iframe src>`, `video_url`, `playlist`, `source=`, `player.src(`, objets `{"file": …}` et chemins relatifs à la racine.
+- **Décodeur P.A.C.K.E.R.** : accepte les signatures à 6 ou 7 paramètres, les noms de variables renommés, les appels sans `eval(`, et les tables de plus de 10 000 entrées. La borne de 200 Ko sur la taille du bloc est levée : les pages réelles la dépassent, et le bloc était coupé au milieu de la chaîne encodée. Un bloc de 500 Ko est décodé en moins d’une seconde.
+- **Le relais HLS ne coupe plus les fichiers longs.** Il appliquait un délai global de 30 s : un fichier de 700 Mo à 3 Mo/s (plus de 3 minutes) était tronqué en plein téléchargement. C’est désormais un délai d’inactivité, remis à zéro à chaque bloc reçu : un transfert qui progresse peut durer, une connexion figée est coupée.
+- `decodePackedVideo` et `resolveDirectStream` ne retéléchargent plus une page déjà en main.
+- Nouvelle suite `test-extract.js` (12 cas) et `test-relay.js` (7 cas, dont deux transferts réels). `npm test` reste rapide ; `npm run test:relay` lance les tests de transfert longs.
 
 ## Version 2.5.1
 
@@ -51,9 +62,12 @@ Définis `BASE_URL` (par exemple `http://127.0.0.1:7000`) pour que le logo et le
 
 ```powershell
 npm test
+npm run test:relay   # transferts longs du relais HLS (plusieurs dizaines de secondes)
 ```
 
-Ce contrôle exécute 61 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+Ce contrôle exécute 73 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+
+`npm test` lance la suite rapide ; `npm run test:relay` ajoute les deux transferts réels qui vérifient qu’un fichier long n’est pas coupé.
 
 Pour le parcours complet, lance `Verifier-les-flux.cmd` sous Windows : il vérifie 10 films, 10 séries et 10 anime, interroge le manifeste/catalogue/métadonnées/flux Render, compare avec les adaptateurs locaux, puis contrôle aussi les spéciaux de *One Punch Man* en saison 0. Les résultats restent dans la console et les URL complètes sont masquées.
 
@@ -74,6 +88,8 @@ Pour le parcours complet, lance `Verifier-les-flux.cmd` sous Windows : il vérif
 - `src/stream-resolver.js` et `src/embed-resolver.js` : extraction des liens directs.
 - `src/probe.js` : contrôle du type, de la taille et de la durée réelle d’un média.
 - `src/utils/normalize.js` : normalisation FR et score de correspondance des titres.
+- `src/utils/video-extract.js` : extraction des URL vidéo et décodage P.A.C.K.E.R.
+- `src/stream-packer.js` : décodeur P.A.C.K.E.R. (sans exécution de JS distant).
 - `src/indexer.js` et `src/store.js` : liens temporaires entre les réponses Stremio et les fiches trouvées en direct, en mémoire seulement.
 - `stream-proxy.js` : serveur utilisé par Render (`npm start`).
 - `addon.js` : serveur de développement local (`npm run dev`).
@@ -85,6 +101,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.1`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.2`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).
