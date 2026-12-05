@@ -10,12 +10,31 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.4`
+- Version du manifeste et du projet : `2.5.6`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+## Version 2.5.6
+
+Une fiche trouvée n’donnait aucun flux. Deux causes indépendantes, mesurées sur des pages réelles.
+
+- **Le trailer était pris pour le film.** La page d’un lecteur Vidzy publie d’abord une variable `_fsvHls` qui contient un extrait de quelques secondes, puis le vrai flux dans `sources:[{src:…}]`. Le motif de clé acceptait `hls` sans frontière de mot : `_fsvHls` passait pour la clé `hls`, donc l’extracteur renvoyait le trailer. Le filtre « HLS court » le rejetait ensuite et la fiche finissait à **zéro flux**, alors que le vrai lecteur était sur la même page. Le motif exige désormais une frontière de mot.
+- **L’User-Agent tronqué était refusé.** La sonde, le constructeur de flux et le relais HLS portaient une variante courte (`…Chrome/126 Safari/537.36`), sans `(KHTML, like Gecko)` ni version complète. Elle reçoit **403** de l’hébergeur de playlist, alors que la forme complète de `src/http.js` obtient **200** — vérifié trois fois de suite, en alternance. Les quatre modules partagent maintenant un seul User-Agent, exposé en `OUTBOUND_UA` et couvert par un test.
+
+Mesuré en local après correctif : *You Can See Everything* passe de 0 à 1 flux direct, *Inception* de 5 à 8 (dont 3 directs), *The Matrix* à 8, *Interstellar* à 8, *The Office* à 8. Le flux produit est lu de bout en bout (playlist maître, variante, segment : 200).
+
+Le dépôt compte 97 tests, dont 3 nouveaux dans `test-extract.js`.
+
+## Version 2.5.5
+
+La recherche catalogue retrouvait les titres traduits, mais pas encore côté catalogue.
+
+- **Le chemin catalogue n’avait aucune année.** Une recherche catalogue Stremio ne transporte que du texte, alors que le handler `stream` reçoit la fiche Cinemeta avec son année. La reconnaissance d’un titre entièrement traduit reposait sur cette année : elle ne pouvait donc jamais s’activer depuis le catalogue. Un appel unique à Cinemeta est maintenant fait **seulement quand la recherche directe est vide**, ce qui n’ajoute aucune requête dans le cas normal.
+
+Mesuré : *Attack on Titan* de 0 à 5 fiches, *The Shawshank Redemption* et *The Matrix* à 1.
 
 ## Version 2.5.4
 
@@ -90,7 +109,7 @@ npm test
 npm run test:relay   # transferts longs du relais HLS (plusieurs dizaines de secondes)
 ```
 
-Ce contrôle exécute 94 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+Ce contrôle exécute 97 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
 
 `npm test` lance la suite rapide ; `npm run test:relay` ajoute les deux transferts réels qui vérifient qu’un fichier long n’est pas coupé.
 
@@ -128,6 +147,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.4`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.6`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).

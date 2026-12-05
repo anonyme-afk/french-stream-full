@@ -104,7 +104,7 @@ class DleAdapter {
       const res = await fetch(url, {
         method: 'POST', signal: ctrl.signal, redirect: 'follow',
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
+          'User-Agent': require('../http').DEFAULT_UA,
           'Accept-Language': 'fr-FR,fr;q=0.9', 'Accept': '*/*',
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
           'X-Requested-With': 'XMLHttpRequest', Referer: this.baseUrl + '/',

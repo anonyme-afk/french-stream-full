@@ -13,7 +13,9 @@ const log = require('./logger');
 const streamCache = require('./stream-cache');
 
 const MAX_SOURCES_PER_PAGE = 8;
-const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36';
+// Même User-Agent complet que http.js : la variante tronquée se fait refuser
+// en 403 par certains hébergeurs de playlist HLS.
+const BROWSER_UA = require('./http').DEFAULT_UA;
 
 function refererFor(site) {
   return `https://${site}/`;
@@ -305,5 +307,5 @@ async function buildStreams(pages, want = {}, ctx = {}) {
 
 module.exports = {
   buildStreams, streamCacheKey, parseContentVideoId, uniqueContentPages,
-  makeDirectStream, makeExternalStream, nativeMediaType
+  makeDirectStream, makeExternalStream, nativeMediaType, OUTBOUND_UA: BROWSER_UA
 };

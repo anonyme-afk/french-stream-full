@@ -6,7 +6,8 @@
 const { Readable } = require('stream');
 const { safeMediaUrl, playlistSignature, rewriteHlsPlaylist, isVidzyReferer } = require('./hls');
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36';
+// Même User-Agent complet que http.js (voir stream-builder).
+const UA = require('./http').DEFAULT_UA;
 
 function refererOrigin(value) {
   try { return new URL(value).origin; } catch { return null; }
@@ -137,4 +138,4 @@ function mountStreamHls(app) {
   app.all('/stream-hls', handleStreamHls);
 }
 
-module.exports = { mountStreamHls, handleStreamHls, signatureMatches };
+module.exports = { mountStreamHls, handleStreamHls, signatureMatches, OUTBOUND_UA: UA };

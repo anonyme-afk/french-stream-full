@@ -1,11 +1,14 @@
 'use strict';
 // Probe vidéo : type réel, taille, et analyse de playlist HLS (durée).
 // Écarte les faux flux (mp4 < 500 Ko, HLS < 120 s par défaut).
-const { headCheck } = require('./http');
+const { headCheck, DEFAULT_UA } = require('./http');
 
 const MIN_MP4_BYTES = 500_000;
 const MIN_HLS_SECONDS = 120;
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36';
+// Un seul User-Agent pour tous les appels sortants. La variante tronquée
+// (sans « (KHTML, like Gecko) » ni version complète) est refusée en 403 par
+// certains hébergeurs de playlist, alors que la forme complète passe.
+const UA = DEFAULT_UA;
 
 async function probeResource(url, timeout, referer) {
   const head = await headCheck(url, timeout, referer);
@@ -177,4 +180,4 @@ async function probeHls(head, url, referer, minHlsSeconds) {
   }
 }
 
-module.exports = { probeStream, probeResource, fetchHlsPlaylist, MIN_MP4_BYTES, MIN_HLS_SECONDS };
+module.exports = { probeStream, probeResource, fetchHlsPlaylist, MIN_MP4_BYTES, MIN_HLS_SECONDS, OUTBOUND_UA: UA };

@@ -61,6 +61,43 @@ module.exports = function (runner) {
       );
     });
 
+    await test('ne confond pas une variable contenant « hls » avec une clé de lecteur', () => {
+      // Cas réel (vidzy) : la page porte d'abord un trailer dans
+      // `var _fsvHls = "…"`, puis le vrai lecteur dans `sources:[{src:"…"}]`.
+      // Le motif de clé acceptait « hls » sans frontière de mot, donc il
+      // capturait le trailer — un extrait de 18 s, ensuite jeté par le filtre
+      // « HLS court ». Le film n'avait alors plus aucun flux.
+      const page = '<script>var _fsvHls="https://cdn.test/trailer/master.m3u8";'
+        + 'var p={sources:[{src:"https://cdn.test/vrai/master.m3u8?t=x"}]};</script>';
+      assert.equal(
+        extractDirectVideoUrl(page, 'https://player.test/embed/abc.html'),
+        'https://cdn.test/vrai/master.m3u8?t=x',
+        'le vrai lecteur doit primer sur une variable nommée _fsvHls'
+      );
+    });
+
+    await test('extrait la source d’un lecteur déclaré sources:[{src:…}]', () => {
+      const page = '<script>sources: [{src: "https://cdn.test/a/master.m3u8?tok=1", type:"application/x-mpegURL"}]</script>';
+      assert.equal(extractDirectVideoUrl(page, PAGE), 'https://cdn.test/a/master.m3u8?tok=1');
+    });
+
+    await test('tous les modules sortants présentent le même User-Agent complet', () => {
+      // Cas réel : la playlist d'un lecteur Vidzy répond 200 avec l'User-Agent
+      // complet de http.js, et 403 avec la variante tronquée (sans
+      // « Gecko/20100101 ») que portaient la sonde, le constructeur de flux et
+      // le relais HLS. Le flux était donc trouvé puis rejeté « 403 ».
+      const { DEFAULT_UA } = require('../http');
+      const probe = require('../probe');
+      const builder = require('../stream-builder');
+      const relay = require('../stream-relay');
+      assert.ok(DEFAULT_UA.length > 80, 'la référence doit être un UA de navigateur complet');
+      for (const [nom, mod] of [['probe', probe], ['stream-builder', builder], ['stream-relay', relay]]) {
+        const ua = mod.OUTBOUND_UA;
+        assert.ok(ua, `${nom} doit exposer son User-Agent sortant`);
+        assert.equal(ua, DEFAULT_UA, `${nom} doit utiliser exactement l’User-Agent de http.js`);
+      }
+    });
+
     await test('ne renvoie rien sur une page sans média', () => {
       assert.equal(extractDirectVideoUrl('<script>var x = 42;</script>', PAGE), null);
       assert.equal(extractDirectVideoUrl('', PAGE), null);

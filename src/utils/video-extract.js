@@ -23,8 +23,13 @@ const MEDIA_EXT = String.raw`\.(?:m3u8|mp4)(?:\?[^"'\s<>]*)?`;
 const MEDIA_PATH = String.raw`((?:https?:)?\/\/[^"'\s<>]+?${MEDIA_EXT}|\/[^"'\s<>]+?${MEDIA_EXT}|(?!\/)[^"'\s<>]+?${MEDIA_EXT})`;
 
 // Clés de configuration d'un lecteur, sous forme « clé: "valeur" » ou « clé = "valeur" ».
+// La frontière de mot est indispensable : sans elle, une simple variable dont le
+// nom finit par « hls » (`_fsvHls`, très répandu chez Vidzy) passait pour la clé
+// `hls`. L'extracteur ramenait alors le trailer publié avant le lecteur, un
+// extrait de quelques secondes que le filtre « HLS court » jetait ensuite : le
+// film se retrouvait sans aucun flux alors que le vrai lecteur était sur la page.
 const KEYED_PATTERNS = [
-  new RegExp(String.raw`(?:file|source|hls|src|url|video_url|playlist)["']?\s*[:=]\s*["']${MEDIA_PATH}`, 'i'),
+  new RegExp(String.raw`\b(?:file|source|hls|src|url|video_url|playlist)["']?\s*[:=]\s*["']${MEDIA_PATH}`, 'i'),
   new RegExp(String.raw`(?:source\s+src|player\.src|jwplayer\([^)]*\)\.setup\s*\(\s*\{[^}]*?(?:file|src))["']?\s*[:=(]\s*["']${MEDIA_PATH}`, 'i')
 ];
 
