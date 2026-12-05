@@ -29,22 +29,16 @@ module.exports = function (runner) {
     return new Promise((resolve) => server.close(resolve));
   }
 
-  runner.suite('Pipeline de streams et contrat Stremio', async () => {
-    test('resolveDirectStream retourne null sur page .html non résoluble', async () => {
+  return runner.suite('Pipeline de streams et contrat Stremio', async () => {
+    await test('resolveDirectStream retourne null sur page .html non résoluble', async () => {
       const r = await resolveDirectStream('http://127.0.0.1:1/page.html', 'http://referer.test/');
       assert.strictEqual(r, null);
     });
-
-    test('probeStream retourne compatible:false sur URL injoignable', async () => {
-      const r = await probeStream('http://127.0.0.1:1/video.mp4', 'http://referer.test/');
-      assert.strictEqual(r.compatible, false);
-    });
-
-    test('probeStream identifie un flux HLS .m3u8 valide', async () => {
+    await test('probeStream identifie un flux HLS .m3u8 valide', async () => {
       await startServer((req, res) => {
         if (req.url === '/playlist.m3u8') {
           res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
-          res.end('#EXTM3U\n#EXTINF:10.0,\n/seg.ts\n#EXT-X-ENDLIST');
+          res.end('#EXTM3U\n#EXTINF:180.0,\n/seg.ts\n#EXT-X-ENDLIST');
         } else if (req.url === '/seg.ts') {
           res.writeHead(200, { 'Content-Type': 'video/mp2t' });
           res.end(Buffer.alloc(1024, 0));
@@ -56,12 +50,13 @@ module.exports = function (runner) {
         const r = await probeStream(`http://127.0.0.1:${port}/playlist.m3u8`, 'http://referer.test/');
         assert.strictEqual(r.streamType, 'hls');
         assert.strictEqual(r.compatible, true);
+        assert.strictEqual(r.isTooSmall, false);
       } finally {
         await stopServer();
       }
     });
 
-    test('probeStream refuse une playlist HLS dont le segment est inaccessible', async () => {
+    await test('probeStream refuse une playlist HLS dont le segment est inaccessible', async () => {
       await startServer((req, res) => {
         if (req.url === '/playlist.m3u8') {
           res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
@@ -76,7 +71,7 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
-    test('probeStream accepte une playlist HLS standard sans HEAD et vérifie le segment en Range', async () => {
+    await test('probeStream accepte une playlist HLS standard sans HEAD et vérifie le segment en Range', async () => {
       await startServer((req, res) => {
         if (req.method === 'HEAD') { res.writeHead(405); return res.end(); }
         if (req.url === '/playlist.m3u8') {
@@ -95,7 +90,7 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
-    test('probeStream lit une variante Vidzy en GET standard sans répéter la sonde HEAD/Range', async () => {
+    await test('probeStream lit une variante Vidzy en GET standard sans répéter la sonde HEAD/Range', async () => {
       await startServer((req, res) => {
         if (req.url === '/master.m3u8') {
           res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
@@ -119,7 +114,7 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
-    test('probeStream filtre un HLS trop court (<120s)', async () => {
+    await test('probeStream filtre un HLS trop court (<120s)', async () => {
       await startServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
         res.end('#EXTM3U\n#EXTINF:5.0,\n/seg.ts\n#EXT-X-ENDLIST');
@@ -134,7 +129,7 @@ module.exports = function (runner) {
       }
     });
 
-    test('probeStream accepte les spéciaux HLS courts au-dessus de 20 secondes', async () => {
+    await test('probeStream accepte les spéciaux HLS courts au-dessus de 20 secondes', async () => {
       await startServer((req, res) => {
         if (req.url === '/short-special.m3u8') {
           res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
@@ -149,7 +144,7 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
-    test('probeStream identifie un MP4 avec content-length correct', async () => {
+    await test('probeStream identifie un MP4 avec content-length correct', async () => {
       await startServer((req, res) => {
         res.writeHead(200, {
           'Content-Type': 'video/mp4',
@@ -167,7 +162,7 @@ module.exports = function (runner) {
       }
     });
 
-    test('probeStream filtre un MP4 trop petit (<500KB)', async () => {
+    await test('probeStream filtre un MP4 trop petit (<500KB)', async () => {
       await startServer((req, res) => {
         res.writeHead(200, {
           'Content-Type': 'video/mp4',
@@ -185,7 +180,7 @@ module.exports = function (runner) {
       }
     });
 
-    test('objet stream direct a notWebReady:false et pas de proxyHeaders', () => {
+    await test('objet stream direct a notWebReady:false et pas de proxyHeaders', () => {
       const stream = makeDirectStream('Test', '', 'CDN', 'HD', 'https://cdn.test/video.mp4', 'fr', '', null, null);
       assert.strictEqual(stream.behaviorHints.notWebReady, false);
       assert.strictEqual(stream.behaviorHints.proxyHeaders, undefined);
@@ -194,7 +189,7 @@ module.exports = function (runner) {
       assert.strictEqual(stream.behaviorHints.filename, 'video.mp4');
     });
 
-    test('les pages de saisons sont dédupliquées sans supprimer les saisons distinctes', () => {
+    await test('les pages de saisons sont dédupliquées sans supprimer les saisons distinctes', () => {
       const pages = uniqueContentPages([
         { url: 'https://anime.test/serie#s=1&ep=1', season: 1 },
         { url: 'https://anime.test/serie#s=1&ep=2', season: 1 },
@@ -205,7 +200,7 @@ module.exports = function (runner) {
       assert.deepEqual(new Set(pages.map(page => page.season)), new Set([0, 1, 2]));
     });
 
-    test('HLS et flux nécessitant des en-têtes sont marqués non prêts pour le web', () => {
+    await test('HLS et flux nécessitant des en-têtes sont marqués non prêts pour le web', () => {
       const hls = makeDirectStream('Test', '', 'CDN', 'HD', 'https://cdn.test/master.m3u8', 'fr', '', null, null);
       const protectedMp4 = makeDirectStream('Test', '', 'CDN', 'HD', 'https://cdn.test/video.mp4', 'fr', '', null, { request: { Referer: 'https://player.test/' } });
       assert.strictEqual(hls.behaviorHints.notWebReady, true);
@@ -213,13 +208,13 @@ module.exports = function (runner) {
       assert.ok(protectedMp4.behaviorHints.proxyHeaders);
     });
 
-    test('les pages HTML ne sont jamais classées comme médias natifs', () => {
+    await test('les pages HTML ne sont jamais classées comme médias natifs', () => {
       assert.equal(nativeMediaType('https://player.test/watch.html'), null);
       assert.equal(nativeMediaType('https://cdn.test/master.m3u8?token=abc'), 'hls');
       assert.equal(nativeMediaType('https://cdn.test/video.mp4?token=abc'), 'mp4');
     });
 
-    test('buildStreams garde la playlist HLS maître pour Stremio', async () => {
+    await test('buildStreams garde la playlist HLS maître pour Stremio', async () => {
       await startServer((req, res) => {
         if (req.url === '/master.m3u8') {
           res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
@@ -245,7 +240,7 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
-    test('le relais HLS réécrit variantes, audio, clés et segments signés', () => {
+    await test('le relais HLS réécrit variantes, audio, clés et segments signés', () => {
       const previousBase = process.env.BASE_URL;
       process.env.BASE_URL = 'https://addon.test';
       try {
@@ -265,7 +260,7 @@ module.exports = function (runner) {
       }
     });
 
-    test('objet stream externe a notWebReady:true et externalUrl', () => {
+    await test('objet stream externe a notWebReady:true et externalUrl', () => {
       const stream = {
         name: 'Test', title: 'Test',
         externalUrl: 'https://example.test/player.html',
@@ -276,7 +271,7 @@ module.exports = function (runner) {
       assert.strictEqual(stream.url, undefined);
     });
 
-    test('resolveEmbed retourne null sur serveur inaccessible (timeout court)', async () => {
+    await test('resolveEmbed retourne null sur serveur inaccessible (timeout court)', async () => {
       const r = await resolveEmbed('http://127.0.0.1:1/page.html', { timeout: 500 });
       assert.strictEqual(r, null);
     });

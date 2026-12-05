@@ -1,14 +1,16 @@
 {
   "name": "french-stream-full",
-  "version": "2.5.0",
-  "description": "French-Stream-Full — add-on Stremio modulaire pour films, séries et anime",
+  "version": "2.5.1",
+  "description": "French-Stream-Full — add-on Stremio pour films, séries et anime",
   "main": "addon.js",
   "type": "commonjs",
   "scripts": {
     "start": "node stream-proxy.js",
-    "dev": "node addon.js --dev",
+    "dev": "node addon.js",
+    "test": "node src/tests/run-all.js",
+    "selftest": "node src/tools/diagnose.js --selftest",
     "diagnose": "node src/tools/diagnose.js",
-    "test": "node src/tools/diagnose.js --selftest"
+    "verify": "node src/tools/verify-fluxes.js"
   },
   "dependencies": {
     "express": "^4.19.2",

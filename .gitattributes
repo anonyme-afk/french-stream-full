@@ -1,0 +1,12 @@
+# Normalise les fins de ligne : sans cela, chaque passage sous Windows
+# réécrit des fichiers entiers en CRLF et noie les vrais changements.
+* text=auto eol=lf
+
+# Scripts Windows : ils doivent rester en CRLF pour cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binaires
+*.png binary
+*.jpg binary
+*.ico binary

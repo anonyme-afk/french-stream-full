@@ -7,7 +7,7 @@ const log = require('../logger');
 const { norm } = require('../utils/normalize');
 
 function decode(s) {
-  return (s || '').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\\'/g, "'").trim();
+  return (s || '').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\'/g, "'").trim();
 }
 
 function extractCookie(html, cookieStore) {
@@ -77,7 +77,7 @@ class DleAdapter {
   }
 
   abs(href) {
-    if (!href) return null;
+    if (!href || typeof href !== 'string') return null;
     try { return new URL(decode(href), this.baseUrl + '/').href; } catch { return null; }
   }
 
@@ -126,28 +126,43 @@ class DleAdapter {
   }
 
   parseSearchItems(html) {
+    const source = String(html || '');
     const out = [];
-    // Pattern principal
-    const re = /<div class='search-item' onclick="location\.href='([^']+)'"[^>]*>[\s\S]{0,600}?<img src='([^']+)'[^>]*alt='([^']*)'[\s\S]{0,600}?<div class='search-title'>([^<]+)<\/div>/gi;
-    let m;
-    while ((m = re.exec(html)) !== null) {
-      const href = this.abs(m[1]);
-      let title = decode(m[4]);
-      const ym = title.match(/\((19|20)\d{2}\)\s*$/);
-      const year = ym ? +ym[0].replace(/[()]/g, '') : null;
-      if (ym) title = title.replace(/\s*\((19|20)\d{2}\)\s*$/, '').trim();
-      const poster = this.abs(m[2]);
-      if (href && title) out.push({ title: title.slice(0, 150), url: href, poster, year, type: 'series' });
-    }
-    // Pattern alternatif si pas de résultat
-    if (!out.length) {
-      const re2 = /location\.href\s*=\s*'([^']+)'[\s\S]{0,400}?(?:search-title|title)[^>]*>([^<]+)</gi;
-      let m2;
-      while ((m2 = re2.exec(html)) !== null) {
-        const href = this.abs(m2[1]);
-        const title = decode(m2[2]).trim();
-        if (href && title && title.length > 1) out.push({ title: title.slice(0, 150), url: href, poster: null, year: null, type: 'series' });
+    const seen = new Set();
+    const attrs = (tag) => {
+      const result = {};
+      for (const match of String(tag || '').matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)) result[match[1].toLowerCase()] = decode(match[3]);
+      return result;
+    };
+    const marker = /<div[^>]*class=["'][^"']*search-item[^"']*["'][^>]*>/gi;
+    const cards = [];
+    let markerMatch;
+    while ((markerMatch = marker.exec(source))) cards.push(markerMatch.index);
+    const chunks = cards.map((start, index) => source.slice(start, cards[index + 1] ?? source.length));
+    if (!chunks.length) {
+      const fallback = /location\\.href\\s*=\\s*'([^']+)'[\\s\\S]{0,800}?(?:search-title|title)[^>]*>([^<]+)</gi;
+      for (const match of source.matchAll(fallback)) {
+        const url = this.abs(match[1]);
+        const title = decode(match[2]).trim();
+        if (url && title && !seen.has(url)) { seen.add(url); out.push({ title: title.slice(0, 150), url, poster: null, year: null, type: 'series' }); }
       }
+      return out;
+    }
+    for (let index = 0; index < chunks.length; index++) {
+      const card = chunks[index];
+      const cardStart = cards[index];
+      const openingTag = source.slice(cardStart, source.indexOf('>', cardStart) + 1);
+      const onclick = attrs(openingTag).onclick || '';
+      const href = (onclick.match(/location\.href\s*=\s*["']([^"']+)["']/i) || [])[1] || attrs((card.match(/<a\b[^>]*>/i) || [])[0]).href;
+      const titleTag = card.match(/<(?:div|span)[^>]*class=["'][^"']*(?:search-title|title)[^"']*["'][^>]*>[\s\S]*?<\/(?:div|span)\s*>/i);
+      const title = decode((titleTag?.[0] || '').replace(/<[^>]*>/g, ' ')).trim();
+      const url = this.abs(href);
+      if (!url || !title || seen.has(url)) continue;
+      seen.add(url);
+      const year = title.match(/\(((?:19|20)\d{2})\)\s*$/)?.[1];
+      const imageAttrs = attrs((card.match(/<img\b[^>]*>/i) || [])[0]);
+      const image = imageAttrs['data-src'] || imageAttrs['data-lazy-src'] || imageAttrs['data-original'] || imageAttrs.src || (imageAttrs.srcset || '').split(',')[0].trim().split(/\s+/)[0];
+      out.push({ title: title.replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '').slice(0, 150), url, poster: image ? this.abs(image) : null, year: year ? Number(year) : null, type: 'series' });
     }
     return out;
   }
@@ -192,11 +207,15 @@ class DleAdapter {
     const prio = this.hostsPriority();
     const keys = Object.keys(epEntry || {});
     keys.sort((a, b) => {
-      const ia = prio.findIndex((p) => a.includes(p));
-      const ib = prio.findIndex((p) => b.includes(p));
+      const ia = prio.findIndex((p) => a.toLowerCase().includes(p));
+      const ib = prio.findIndex((p) => b.toLowerCase().includes(p));
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
     });
-    return keys.map((k) => ({ host: k, url: epEntry[k] })).filter((x) => x.url);
+    return keys
+      .map((k) => ({ host: k, url: epEntry[k] }))
+      // Certaines API renvoient un objet {url, ...} au lieu d'une chaîne :
+      // sans ce filtre, une URL non textuelle cassait resolveDirectStream.
+      .filter((x) => typeof x.url === 'string' && /^https?:\/\//i.test(x.url));
   }
 
   // Détecte les lecteurs intégrés via <iframe src="..."> dans le HTML d'une page

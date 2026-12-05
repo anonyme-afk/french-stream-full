@@ -1,36 +1,39 @@
 'use strict';
-// Probe video avance : type reel + taille + playlist HLS analysee (duree).
-// Jette les dummy streams (18-20s, mp4 < 500KB, HLS < 120s).
-const { headCheck, fetchText } = require('./http');
+// Probe vidéo : type réel, taille, et analyse de playlist HLS (durée).
+// Écarte les faux flux (mp4 < 500 Ko, HLS < 120 s par défaut).
+const { headCheck } = require('./http');
 
 const MIN_MP4_BYTES = 500_000;
 const MIN_HLS_SECONDS = 120;
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36';
 
 async function probeResource(url, timeout, referer) {
   const head = await headCheck(url, timeout, referer);
   if (head.ok) return head;
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout || 4000);
   try {
-    const headers = {
-      'User-Agent': 'Mozilla/5.0',
-      Range: 'bytes=0-0',
-      ...(referer ? { Referer: referer } : {})
-    };
-    try { if (referer) headers.Origin = new URL(referer).origin; } catch {}
+    const headers = { 'User-Agent': UA, Range: 'bytes=0-0' };
+    if (referer) {
+      headers.Referer = referer;
+      try { headers.Origin = new URL(referer).origin; } catch { /* referer non absolu */ }
+    }
     const response = await fetch(url, { method: 'GET', headers, redirect: 'follow', signal: ctrl.signal });
     const contentRange = response.headers.get('content-range');
     const totalFromRange = contentRange?.match(/\/(\d+)$/)?.[1];
-    const result = {
+    const contentLength = Number(totalFromRange || response.headers.get('content-length')) || null;
+    // Un corps déjà ouvert doit être libéré : sinon la connexion reste active
+    // jusqu'au timeout alors qu'on ne lit qu'un octet.
+    try { await response.body?.cancel(); } catch { /* corps déjà consommé */ }
+    return {
       ok: response.ok,
       status: response.status,
       contentType: response.headers.get('content-type'),
-      contentLength: Number(totalFromRange || response.headers.get('content-length')) || null,
+      contentLength,
       finalUrl: response.url,
       method: 'GET'
     };
-    try { await response.body?.cancel(); } catch {}
-    return result;
   } catch (error) {
     return { ...head, error: String(error).slice(0, 200) };
   } finally {
@@ -39,103 +42,139 @@ async function probeResource(url, timeout, referer) {
 }
 
 async function fetchHlsPlaylist(url, referer, timeout = 5000) {
-  const headers = { 'User-Agent': 'Mozilla/5.0', Accept: '*/*' };
+  const headers = { 'User-Agent': UA, Accept: '*/*' };
   try {
     headers.Referer = referer || `${new URL(url).origin}/`;
     headers.Origin = new URL(headers.Referer).origin;
-  } catch {}
+  } catch { /* pas de referer exploitable */ }
   const response = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeout) });
   return { ok: response.ok, status: response.status, url: response.url, text: await response.text() };
+}
+
+function parseDurations(playlistText) {
+  return [...playlistText.matchAll(/#EXTINF:([0-9.]+)/g)]
+    .map((m) => parseFloat(m[1]))
+    .filter((n) => Number.isFinite(n));
+}
+
+function firstSegmentUrl(playlistText) {
+  return playlistText.match(/^([^#\s][^\s]*)\s*$/m)?.[1] || null;
+}
+
+// Choisit la meilleure variante vidéo en préférant la piste audio française.
+function pickVariant(masterText) {
+  const songInfos = [...masterText.matchAll(/#EXT-X-STREAM-INF:([^\n]*)\n([^\n]+)/g)]
+    .map((m) => ({ attrs: m[1], url: m[2].trim() }));
+  if (!songInfos.length) return null;
+  const frenchGroup = [...masterText.matchAll(/#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*/g)]
+    .map((m) => m[0])
+    .find((line) => /LANGUAGE="fr"/i.test(line) && /DEFAULT=YES/i.test(line))
+    ?.match(/GROUP-ID="([^"]+)"/i)?.[1];
+  const candidates = frenchGroup
+    ? songInfos.filter((v) => new RegExp(`AUDIO="${frenchGroup}"`, 'i').test(v.attrs))
+    : [];
+  const pool = candidates.length ? candidates : songInfos;
+  return pool
+    .map((v) => ({ ...v, bandwidth: Number((v.attrs.match(/BANDWIDTH=(\d+)/i) || [])[1] || 0) }))
+    .sort((a, b) => b.bandwidth - a.bandwidth)[0].url;
+}
+
+async function checkPlaylistMedia(playlistText, playlistUrl, referer, minHlsSeconds) {
+  const segments = firstSegmentUrl(playlistText);
+  if (!segments) return null;
+  let segmentUrl;
+  try { segmentUrl = new URL(segments, playlistUrl).href; } catch { return null; }
+  const segmentProbe = await probeResource(segmentUrl, 4000, referer);
+  if (!segmentProbe.ok) return { ok: false, reason: `HLS segment HTTP ${segmentProbe.status || 0}` };
+  return { ok: true };
 }
 
 async function probeStream(url, referer, opts = {}) {
   const minHlsSeconds = Number.isFinite(opts.minHlsSeconds) ? Math.max(0, opts.minHlsSeconds) : MIN_HLS_SECONDS;
   const isHlsUrl = /\.m3u8(?:$|[?#])/i.test(String(url || ''));
-  const h = isHlsUrl
+  const head = isHlsUrl
     ? { ok: true, status: 200, contentType: 'application/vnd.apple.mpegurl', contentLength: null, finalUrl: url }
     : await probeResource(url, 4000, referer);
-  const ct = (h.contentType || '').toLowerCase();
-  const u = (h.finalUrl || url).toLowerCase();
-  let streamType = null;
-  if (ct.includes('mpegurl') || u.includes('.m3u8')) streamType = 'hls';
-  else if (ct.includes('dash') || u.includes('.mpd')) streamType = 'dash';
-  else if (ct.includes('video/mp4') || ct.includes('video/') || u.endsWith('.mp4')) streamType = 'mp4';
-  else if (u.includes('.m3u8')) streamType = 'hls';
-  else if (u.includes('.mpd')) streamType = 'dash';
 
-  if (streamType === 'mp4' && h.contentLength != null && h.contentLength < MIN_MP4_BYTES) {
-    return { ...h, streamType, compatible: false, isTooSmall: true, reason: 'mp4 < 500KB' };
+  const contentType = (head.contentType || '').toLowerCase();
+  const finalUrl = (head.finalUrl || url || '').toLowerCase();
+  let streamType = null;
+  if (contentType.includes('mpegurl') || finalUrl.includes('.m3u8')) streamType = 'hls';
+  else if (contentType.includes('dash') || finalUrl.includes('.mpd')) streamType = 'dash';
+  else if (contentType.includes('video/mp4') || contentType.includes('video/') || finalUrl.endsWith('.mp4')) streamType = 'mp4';
+
+  if (streamType === 'mp4' && head.contentLength != null && head.contentLength < MIN_MP4_BYTES) {
+    return { ...head, streamType, compatible: false, isTooSmall: true, reason: 'mp4 < 500KB' };
   }
-  if (streamType === 'hls' && h.ok) {
-    try {
-      let requestReferer = referer;
-      try { if (!requestReferer && /vidzy\./i.test(new URL(url).hostname)) requestReferer = url; } catch {}
-      let res;
-      try { res = await fetchHlsPlaylist(h.finalUrl || url, requestReferer, 5000); }
-      catch (error) {
-        return { ...h, streamType, compatible: false, reason: `HLS playlist inaccessible (${error.name || 'erreur réseau'})` };
+
+  if (streamType === 'hls' && head.ok) {
+    return probeHls(head, url, referer, minHlsSeconds);
+  }
+
+  return { ...head, streamType, isTooSmall: false, compatible: !!streamType && head.ok !== false };
+}
+
+async function probeHls(head, url, referer, minHlsSeconds) {
+  let requestReferer = referer;
+  try {
+    if (!requestReferer && /vidzy\./i.test(new URL(url).hostname)) requestReferer = url;
+  } catch { /* URL non exploitable */ }
+
+  const playlistUrl = head.finalUrl || url;
+  let master;
+  try {
+    master = await fetchHlsPlaylist(playlistUrl, requestReferer, 5000);
+  } catch (error) {
+    return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS playlist inaccessible (${error.name || 'erreur réseau'})` };
+  }
+  const text = master.text || '';
+  if (!master.ok || !text.includes('#EXTM3U')) {
+    return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS playlist HTTP ${master.status || 0}` };
+  }
+
+  try {
+    const variant = pickVariant(text);
+    if (variant) {
+      let variantUrl = variant;
+      try { variantUrl = new URL(variant, playlistUrl).href; } catch { /* relative */ }
+      let body;
+      try {
+        body = await fetchHlsPlaylist(variantUrl, requestReferer, 5000);
+      } catch (error) {
+        return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS variant inaccessible (${error.name || 'erreur réseau'})` };
       }
-      const txt = res.text || '';
-      if (!res.ok || !txt.includes('#EXTM3U')) {
-        return { ...h, streamType, compatible: false, reason: `HLS playlist HTTP ${res.status || 0}` };
+      if (!body.ok || !body.text?.includes('#EXTM3U')) {
+        return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS variant playlist HTTP ${body.status || 0}` };
       }
-      {
-        const variants = [...txt.matchAll(/#EXT-X-STREAM-INF[^\n]*\n([^\n]+)/g)].map(m => m[1].trim());
-        if (variants.length) {
-          const playlists = [...txt.matchAll(/#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*/g)].map(m => m[0]);
-          const audioVariants = [...txt.matchAll(/#EXT-X-STREAM-INF:([^\n]*)\n([^\n]+)/g)].map(m => ({ attrs: m[1], url: m[2].trim() }));
-          // Prefer the French audio rendition, then the best available video variant.
-          const frenchGroup = playlists.find(line => /LANGUAGE="fr"/i.test(line) && /DEFAULT=YES/i.test(line))?.match(/GROUP-ID="([^"]+)"/i)?.[1];
-          const candidates = frenchGroup ? audioVariants.filter(v => new RegExp(`AUDIO="${frenchGroup}"`, 'i').test(v.attrs)) : audioVariants;
-          const chosen = candidates.sort((a, b) => Number((b.attrs.match(/BANDWIDTH=(\d+)/i) || [])[1] || 0) - Number((a.attrs.match(/BANDWIDTH=(\d+)/i) || [])[1] || 0))[0] || audioVariants[0];
-          let best = chosen.url;
-          try { best = new URL(best, h.finalUrl || url).href; } catch {}
-          let variantBody;
-          try { variantBody = await fetchHlsPlaylist(best, requestReferer, 5000); }
-          catch (error) { return { ...h, streamType, compatible: false, reason: `HLS variant inaccessible (${error.name || 'erreur réseau'})` }; }
-          if (!variantBody.ok || !variantBody.text?.includes('#EXTM3U')) {
-            return { ...h, streamType, compatible: false, reason: `HLS variant playlist HTTP ${variantBody.status || 0}` };
-          }
-          const variantDurations = [...variantBody.text.matchAll(/#EXTINF:([0-9.]+)/g)].map(m => parseFloat(m[1]));
-          const variantDuration = variantDurations.reduce((a, b) => a + b, 0);
-          if (variantDurations.length && variantDuration < minHlsSeconds) {
-            return { ...h, streamType, compatible: false, isTooSmall: true, durationSec: Math.round(variantDuration), reason: 'hls court' };
-          }
-          const segment = variantBody.text?.match(/^([^#\s][^\s]*)\s*$/m)?.[1];
-          if (segment) {
-            let segmentUrl;
-            try { segmentUrl = new URL(segment, variantBody.url || best).href; } catch { segmentUrl = null; }
-            if (segmentUrl) {
-              const segmentProbe = await probeResource(segmentUrl, 4000, requestReferer);
-              if (!segmentProbe.ok) return { ...h, streamType, compatible: false, reason: `HLS segment HTTP ${segmentProbe.status || 0}` };
-            }
-          }
-          return { ...h, streamType, compatible: true, variantUrl: best, reason: 'hls-master' };
-        }
-        const durations = [...txt.matchAll(/#EXTINF:([0-9.]+)/g)].map(m => parseFloat(m[1]));
-        const total = durations.reduce((a, b) => a + b, 0);
-        if (durations.length && total < minHlsSeconds) {
-          return { ...h, streamType, compatible: false, isTooSmall: true, durationSec: Math.round(total), reason: 'hls court' };
-        }
-        const segment = txt.match(/^([^#\s][^\s]*)\s*$/m)?.[1];
-        if (segment) {
-          let segmentUrl;
-          try { segmentUrl = new URL(segment, h.finalUrl || url).href; } catch { segmentUrl = null; }
-          if (segmentUrl) {
-            const segmentProbe = await probeResource(segmentUrl, 4000, requestReferer);
-            if (!segmentProbe.ok) return { ...h, streamType, compatible: false, reason: `HLS segment HTTP ${segmentProbe.status || 0}` };
-          }
-        }
-        const absolutePlaylist = txt.replace(/^(?!#)([^\s]+)$/gm, (line) => {
-          try { return new URL(line, h.finalUrl || url).href; } catch { return line; }
-        });
-        return { ...h, streamType, compatible: true, variantUrl: absolutePlaylist, durationSec: Math.round(total) || null, reason: 'hls-media' };
+      const durations = parseDurations(body.text);
+      const total = durations.reduce((a, b) => a + b, 0);
+      if (durations.length && total < minHlsSeconds) {
+        return { ...head, streamType: 'hls', compatible: false, isTooSmall: true, durationSec: Math.round(total), reason: 'hls court' };
       }
-    } catch (error) {
-      return { ...h, streamType, compatible: false, reason: `HLS invalide (${error.name || 'erreur réseau'})` };
+      const media = await checkPlaylistMedia(body.text, body.url || variantUrl, requestReferer, minHlsSeconds);
+      if (media && !media.ok) {
+        return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: media.reason };
+      }
+      return { ...head, streamType: 'hls', isTooSmall: false, compatible: true, variantUrl, reason: 'hls-master' };
     }
+
+    const durations = parseDurations(text);
+    const total = durations.reduce((a, b) => a + b, 0);
+    if (durations.length && total < minHlsSeconds) {
+      return { ...head, streamType: 'hls', compatible: false, isTooSmall: true, durationSec: Math.round(total), reason: 'hls court' };
+    }
+    const media = await checkPlaylistMedia(text, playlistUrl, requestReferer, minHlsSeconds);
+    if (media && !media.ok) {
+      return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: media.reason };
+    }
+    // Playlist média : les URI doivent être absolues pour Stremio.
+    const absolutePlaylist = text.replace(/^(?!#)([^\s]+)$/gm, (line) => {
+      try { return new URL(line, playlistUrl).href; } catch { return line; }
+    });
+    return { ...head, streamType: 'hls', isTooSmall: false, compatible: true, variantUrl: absolutePlaylist, durationSec: Math.round(total) || null, reason: 'hls-media' };
+  } catch (error) {
+    return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS invalide (${error.name || 'erreur réseau'})` };
   }
-  return { ...h, streamType, compatible: !!streamType && h.ok !== false };
 }
 
 module.exports = { probeStream, probeResource, fetchHlsPlaylist, MIN_MP4_BYTES, MIN_HLS_SECONDS };

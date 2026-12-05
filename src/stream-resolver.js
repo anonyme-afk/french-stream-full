@@ -1,11 +1,14 @@
 'use strict';
 
 // Résolution directe des flux vidéo depuis une URL de lecteur.
-// Décode les obfuscations connues (P.A.C.K.E.R., fsvid, uqload, vidzy) et
-// extrait les liens .mp4/.m3u8 bruts par requêtes HTTP directes.
+// Une seule requête par page : les décodeurs connus et l'extraction générique
+// partagent la même réponse HTML (l'ancienne version retéléchargeait la page
+// pour chaque branche).
 const { fetchText } = require('./http');
 const { decodePackedVideo, extractDirectVideoUrl } = require('./utils/video-extract');
 const { unpack } = require('./stream-packer');
+
+const SPECIFIC_HOSTS = /uqload\.|fsvid\.|vidzy\.|streamtape\.|voe\.|dood\.|filemoon\.|vidoza\.|netu\.|luluvid\.|vidhsareup\./i;
 
 function decodeFsvid(html, hostname) {
   try {
@@ -48,84 +51,54 @@ function decodeUqload(html) {
   }
 }
 
+function hostnameOf(url) {
+  try { return new URL(url).hostname; } catch { return ''; }
+}
+
+function asResult(foundUrl) {
+  if (!foundUrl) return null;
+  return { url: foundUrl, streamType: foundUrl.includes('.m3u8') ? 'hls' : 'mp4' };
+}
+
+function decodePage(html, url) {
+  const host = hostnameOf(url);
+  // Décodeur dédié d'abord : il sait extraire des URL que la regex générique
+  // ne reconnaît pas (chaînes obfusquées, encodage propre à l'hébergeur).
+  if (/uqload\./i.test(host)) {
+    const found = decodeUqload(html);
+    if (found) return asResult(found);
+  }
+  if (/fsvid\./i.test(host)) {
+    const found = decodeFsvid(html, 'fsvid.lol') || decodeFsvid(html, host);
+    if (found) return asResult(found);
+  }
+  if (/vidzy\./i.test(host)) {
+    const found = decodeFsvid(html, host) || decodeFsvid(html, 'vidzy.cc') || decodeFsvid(html, 'vidzy.org');
+    if (found) return asResult(found);
+  }
+  return asResult(decodePackedVideo(html) || extractDirectVideoUrl(html));
+}
+
 async function resolveDirectStream(url, pageReferer) {
   try {
     let referer = pageReferer || '';
     if (!referer) {
-      try { referer = `${new URL(url).origin}/`; } catch {}
+      try { referer = `${new URL(url).origin}/`; } catch { referer = ''; }
     }
     const opts = { headers: referer ? { Referer: referer } : {}, timeout: 4500, retries: 1 };
 
-    // Uqload – décodeur spécifique
-    if (/uqload\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodeUqload(r.text) || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
+    // Un fichier média déjà direct n'a pas de page à décoder.
+    if (/\.(?:mp4|m3u8)(?:$|[?#])/i.test(url)) return asResult(url);
 
-    // Fsvid – décodeur spécifique
-    if (/fsvid\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodeFsvid(r.text, 'fsvid.lol') || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
+    const page = await fetchText(url, opts);
+    if (!page.ok || !page.text) return null;
 
-    // Vidzy – décodeur spécifique
-    if (/vidzy\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodeFsvid(r.text, 'vidzy.cc') || decodeFsvid(r.text, 'vidzy.org') || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
+    const decoded = decodePage(page.text, url);
+    if (decoded) return decoded;
 
-    // Streamtape – extraction directe + packed video
-    if (/streamtape\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodePackedVideo(r.text) || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
-
-    // Voe – extraction directe + packed video
-    if (/voe\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodePackedVideo(r.text) || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
-
-    // Doodstream – extraction directe + packed video
-    if (/dood\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodePackedVideo(r.text) || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
-
-    // Generic : si on n'a pas de decoder spécifique, on tente l'extraction directe
-    if (/filemoon\.|vidoza\.|netu\.|luluvid\.|vidhsareup\./i.test(url)) {
-      const r = await fetchText(url, opts);
-      if (r.ok && r.text) {
-        const u = decodePackedVideo(r.text) || extractDirectVideoUrl(r.text);
-        if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-      }
-    }
-
-    // Dernier recours : extraction générique sur toute page HTML
-    const r = await fetchText(url, opts);
-    if (r.ok && r.text) {
-      const u = decodePackedVideo(r.text) || extractDirectVideoUrl(r.text);
-      if (u) return { url: u, streamType: u.includes('.m3u8') ? 'hls' : 'mp4' };
-    }
-
+    // Hébergeurs connus : une page sans flux identifié signifie « lecteur
+    // externe uniquement », inutile de la retélécharger.
+    if (SPECIFIC_HOSTS.test(hostnameOf(url))) return null;
     return null;
   } catch {
     return null;

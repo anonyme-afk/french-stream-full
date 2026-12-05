@@ -1,8 +1,11 @@
 'use strict';
 // Resout le SITE INTERMEDIAIRE : page qui affiche une URL / redirection / JS / temporaire.
 // Ne confond jamais page intermediaire et destination finale. Journalise chaque etape.
-const { fetchText } = require('../http');
-const log = require('../logger');
+// NOTE : ce fichier vit dans src/ ; les modules partages sont donc dans ./  et non ../.
+const { fetchText } = require('./http');
+const log = require('./logger');
+
+const MAX_ABSOLUTE_URLS = 200;
 
 async function resolveRedirect(intermediateUrl, siteCfg) {
   const steps = [];
@@ -19,7 +22,7 @@ async function resolveRedirect(intermediateUrl, siteCfg) {
       push({ step: 'Redirection trouvee', to: r.url });
       return { ok: true, finalUrl: r.url, temporary: true, expiresAt: null, steps };
     }
-    // 2. Meta refresh / JS location / lien evident dans le HTML
+    // 2. Meta refresh / JS location
     const html = r.text || '';
     let m = html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+url=([^"'>]+)/i);
     if (m) {
@@ -33,9 +36,12 @@ async function resolveRedirect(intermediateUrl, siteCfg) {
       push({ step: 'Redirection trouvee (JS)', to: dest });
       return { ok: true, finalUrl: dest, temporary: true, expiresAt: null, steps };
     }
-    // 3. URL visible dans le contenu (heuristique prudente)
-    const urls = [...html.matchAll(/https?:\/\/[^\s"'<>]+/g)].map(x => x[0]);
-    const baseHost = new URL(intermediateUrl).hostname;
+    // 3. URL visible dans le contenu (heuristique prudente, bornee pour ne pas
+    //    balayer une page entiere sur un HTML tres volumineux).
+    const scan = html.length > 400_000 ? html.slice(0, 400_000) : html;
+    const urls = [...scan.matchAll(/https?:\/\/[^\s"'<>]+/g)].slice(0, MAX_ABSOLUTE_URLS).map(x => x[0]);
+    let baseHost = '';
+    try { baseHost = new URL(intermediateUrl).hostname; } catch { baseHost = ''; }
     const external = urls.find(u => { try { return new URL(u).hostname !== baseHost; } catch { return false; } });
     if (external) {
       push({ step: 'URL finale identifiee dans le contenu', to: external });

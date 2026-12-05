@@ -3,7 +3,7 @@
 
 // Vérification manuelle à lancer depuis le PC de l'utilisateur.
 // Les rapports affichent les hôtes, jamais les URL complètes ni leurs paramètres.
-const { loadSites } = require('../config');
+const { loadSites, addonBaseUrl } = require('../config');
 const { AnimeAdapter } = require('../adapters/anime');
 const { MovieSeriesAdapter } = require('../adapters/movies');
 const { buildStreams } = require('../streams');
@@ -13,7 +13,7 @@ const { score, catalogScore, isMatch } = require('../utils/normalize');
 const { discoverMovieSeriesBase } = require('../site-discovery');
 
 const SITES = loadSites();
-const RENDER_BASE = (process.env.BASE_URL || 'https://french-stream-full.onrender.com').replace(/\/+$/, '');
+const RENDER_BASE = addonBaseUrl();
 const customSeries = process.argv.slice(2).find(arg => arg.startsWith('--series='))?.slice('--series='.length).trim();
 const adapters = {
   anime: new AnimeAdapter('anime', SITES.animeSite),
@@ -159,7 +159,7 @@ async function checkRenderStremioFlow({ label, type, catalogId, query, maxEpisod
   }
 }
 
-async function checkTitle({ label, site, query, type, episode, season = null }) {
+async function checkTitle({ label, site, query, type, episode, season = null, expectedTitleIncludes = null }) {
   const adapter = adapters[site];
   const stats = { searchMs: null, detailMs: null, localEpisodeCount: 0, localSourceCount: 0, assembledStreamCount: 0 };
   report(`\n=== ${label} | recherche « ${query} » ===`);

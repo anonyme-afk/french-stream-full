@@ -63,6 +63,12 @@ function applyMovieBase(sites, adapters, baseUrl) {
   if (sites.redirectService) sites.redirectService.target = baseUrl;
 }
 
+// Cache négatif : si la page relais est en panne, inutile de la rejouer à
+// chaque requête Stremio (catalogue, meta et stream l'appellent tous). Un échec
+// est mémorisé quelques secondes pour laisser passer une rafale de requêtes.
+const FAILURE_TTL_MS = 30 * 1000;
+let lastFailureAt = 0;
+
 async function discoverMovieSeriesBase(sites, adapters) {
   const cfg = sites.movieSeriesSite;
   if (!cfg || !cfg.enabled || !cfg.discoveryUrl) {
@@ -75,7 +81,10 @@ async function discoverMovieSeriesBase(sites, adapters) {
     const savedBase = memoryBaseUrl || cfg.baseUrl || '';
     if (savedBase && Date.now() - memoryDiscoveredAt < CACHE_TTL_MS) {
       applyMovieBase(sites, adapters, savedBase);
-      lastStatus = { ok: true, baseUrl: savedBase, source: 'memory-cache', checkedAt: Date.now(), discoveredAt: memoryDiscoveredAt, error: null };
+      lastStatus = { ok: true, source: 'memory-cache', baseUrl: savedBase, checkedAt: Date.now(), discoveredAt: memoryDiscoveredAt, error: null };
+      return lastStatus;
+    }
+    if (!savedBase && lastFailureAt && Date.now() - lastFailureAt < FAILURE_TTL_MS) {
       return lastStatus;
     }
 
@@ -87,14 +96,13 @@ async function discoverMovieSeriesBase(sites, adapters) {
         || findCurrentMovieSeriesUrl(page.text, referenceUrl);
       if (!candidate) throw new Error('lien Films & Séries introuvable sur la page relais');
 
-      // Valide le catalogue directement : la requête GET de la page d'accueil
-      // ajoutait une étape réseau sans vérifier que la recherche DLE fonctionnait.
       // La recherche réelle validera le catalogue. Éviter une requête de test
       // supplémentaire réduit le délai de démarrage sur Render gratuit.
       const verifiedBase = new URL(candidate).origin;
       const discoveredAt = Date.now();
       memoryBaseUrl = verifiedBase;
       memoryDiscoveredAt = discoveredAt;
+      lastFailureAt = 0;
       applyMovieBase(sites, adapters, verifiedBase);
       lastStatus = { ok: true, baseUrl: verifiedBase, source: 'reference', checkedAt: Date.now(), discoveredAt, error: null };
       return lastStatus;
@@ -106,6 +114,7 @@ async function discoverMovieSeriesBase(sites, adapters) {
         lastStatus = { ok: true, baseUrl: savedBase, source: 'last-known-good-memory', checkedAt: Date.now(), discoveredAt: memoryDiscoveredAt, error: String(error.message || error) };
         return lastStatus;
       }
+      lastFailureAt = Date.now();
       cfg._reason = `découverte du domaine impossible : ${String(error.message || error).slice(0, 160)}`;
       lastStatus = { ok: false, baseUrl: null, source: 'reference', checkedAt: Date.now(), error: cfg._reason };
       return lastStatus;

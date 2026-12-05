@@ -9,9 +9,9 @@ const assert = require('node:assert/strict');
 let passed = 0;
 let failed = 0;
 
-function test(name, fn) {
+async function test(name, fn) {
   try {
-    fn();
+    await fn();
     passed++;
     console.log(`  ✅ ${name}`);
   } catch (e) {
@@ -20,16 +20,21 @@ function test(name, fn) {
   }
 }
 
-function suite(name, fn) {
+async function suite(name, fn) {
   console.log(`\n📦 ${name}`);
-  fn();
+  await fn();
+}
+
+async function run(suites) {
+  for (const suiteFn of suites) await suiteFn();
+  summary();
 }
 
 function summary() {
   console.log(`\n════════════════════════════════════════════════════════════════════════════════`);
   console.log(`  Résultats : ${passed} réussi(s), ${failed} échec(s)`);
   console.log(`════════════════════════════════════════════════════════════════════════════════`);
-  process.exit(failed > 0 ? 1 : 0);
+  process.exitCode = failed > 0 ? 1 : 0;
 }
 
-module.exports = { test, suite, summary };
+module.exports = { test, suite, run, summary };

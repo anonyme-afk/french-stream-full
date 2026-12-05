@@ -8,8 +8,8 @@ const { explicitSeasonNumberFromTitle } = require('../utils/episodes');
 module.exports = function (runner) {
   const { test } = runner;
 
-  runner.suite('Store et indexeur', () => {
-    test('upsertContent crée et récupère un contenu', () => {
+  return runner.suite('Store et indexeur', async () => {
+    await test('upsertContent crée et récupère un contenu', () => {
       const id = store.upsertContent({
         id: 'test:1', title: 'Test Content', year: 2024, type: 'movie',
         synopsis: 'desc', poster: 'poster.png', genres: ['action']
@@ -21,7 +21,7 @@ module.exports = function (runner) {
       assert.strictEqual(c.type, 'movie');
     });
 
-    test('upsertPage et pagesForContent lient page à contenu', () => {
+    await test('upsertPage et pagesForContent lient page à contenu', () => {
       const cid = 'test:page-content-2';
       store.upsertContent({ id: cid, title: 'Page Content', type: 'movie' });
       store.upsertPage({ url: 'https://example.test/page1', site: 'test', contentId: cid, season: 1, episode: 1, status: 200 });
@@ -31,7 +31,7 @@ module.exports = function (runner) {
       assert.ok(pages.some((p) => p.url === 'https://example.test/page1'));
     });
 
-    test('indexResult crée un id fsf: et indexe le contenu', () => {
+    await test('indexResult crée un id fsf: et indexe le contenu', () => {
       const id = indexResult('test', {
         title: 'Indexed Movie', url: 'https://example.test/indexed-1', year: 2024,
         type: 'movie', synopsis: 'syn', poster: 'poster.jpg', genres: ['drama']
@@ -42,7 +42,7 @@ module.exports = function (runner) {
       assert.strictEqual(c.title, 'Indexed Movie');
     });
 
-    test('les saisons et spéciaux partagent une série canonique', () => {
+    await test('les saisons et spéciaux partagent une série canonique', () => {
       assert.equal(canonicalSeriesTitle('One-Punch Man - Saison 2'), 'One-Punch Man');
       assert.equal(canonicalSeriesTitle('One Punch Man - Specials'), 'One Punch Man');
       assert.equal(explicitSeasonNumberFromTitle('One Punch Man'), null);

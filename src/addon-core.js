@@ -1,0 +1,299 @@
+'use strict';
+
+// Logique commune des ressources Stremio (catalog / meta / stream).
+// Les deux points d'entrée (addon.js et stream-proxy.js) la partagent : une
+// seule implémentation, donc plus de divergence entre local et Render.
+
+const store = require('./store');
+const { indexResult, pagesForContent } = require('./indexer');
+const { searchVariantsWithFallback, bestSearchMatch } = require('./utils/normalize');
+const { fetchText } = require('./http');
+const log = require('./logger');
+const { buildStreams, uniqueContentPages, parseContentVideoId } = require('./stream-builder');
+const { discoverMovieSeriesBase } = require('./site-discovery');
+const { explicitSeasonNumberFromTitle } = require('./utils/episodes');
+
+const IMDB_CACHE_TTL_MS = 3600_000;
+const IMDB_CACHE_MAX = 1000;
+const SEARCH_TIMEOUT_MS = 15000;
+const MAX_SEARCH_RESULTS = 30;
+const MAX_CANDIDATES = 8;
+const RESOLUTION_CACHE_TTL_MS = 10 * 60 * 1000;
+const EMPTY_RESULT_TTL_MS = 2 * 60 * 1000;
+const RESOLUTION_CACHE_MAX = 500;
+
+function streamResult(streams) {
+  return { streams };
+}
+
+function toMeta(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    name: row.title,
+    poster: row.poster || undefined,
+    posterShape: 'poster',
+    background: row.background || undefined,
+    description: row.synopsis || undefined,
+    releaseInfo: row.year ? String(row.year) : undefined,
+    genres: row.genres && row.genres.length ? row.genres : undefined
+  };
+}
+
+// ─── Cache IMDB ID → nom (évite de re-requêter Cinemeta à chaque stream) ───
+function createImdbLookup() {
+  const cache = new Map();
+  return async function getImdbEntry(imdbId, type) {
+    const key = `${imdbId}:${type}`;
+    const cached = cache.get(key);
+    if (cached && Date.now() - cached.ts < IMDB_CACHE_TTL_MS) return cached;
+    if (cached) cache.delete(key);
+    try {
+      const res = await fetchText(`https://v3-cinemeta.strem.io/meta/${type}/${imdbId}.json`, { timeout: 5000, retries: 0 });
+      if (res.ok) {
+        const data = JSON.parse(res.text);
+        if (data && data.meta) {
+          const entry = { name: data.meta.name, meta: data.meta, ts: Date.now() };
+          // Cache borné : sans plafond, il grandit pendant toute la vie du process.
+          if (cache.size >= IMDB_CACHE_MAX && !cache.has(key)) {
+            cache.delete(cache.keys().next().value);
+          }
+          cache.set(key, entry);
+          return entry;
+        }
+      }
+    } catch { /* Cinemeta indisponible : l'appelant retombe sur le cache local */ }
+    return null;
+  };
+}
+
+// ─── Recherche parallèle sur toutes les sources ───
+function createSearchAll({ SITES, adapters }) {
+  return async function searchAll(query, type) {
+    const discoveryPromise = discoverMovieSeriesBase(SITES, adapters);
+    const found = new Map();
+
+    const promises = Object.entries(adapters).map(async ([key, ad]) => {
+      try {
+        if (key === 'movies') {
+          const status = await discoveryPromise;
+          if (!status.ok || !ad.baseUrl) throw new Error(status.error || 'Domaine films/séries introuvable');
+        }
+        let candidates = [];
+        const variants = searchVariantsWithFallback(query);
+        for (const variant of variants.slice(0, 2)) {
+          const batch = await ad.search(variant);
+          candidates = bestSearchMatch(variant, batch, type).slice(0, MAX_CANDIDATES);
+          if (candidates.length) break;
+        }
+        const items = await Promise.all(candidates.map(async ({ item, score }) => {
+          let actualType = item.type || 'series';
+          if (key === 'movies' && typeof ad.detectContentType === 'function') {
+            // La page elle-même décide : un titre contenant « film » ne suffit
+            // pas, et une fiche anime intitulée « … le film » doit le rester.
+            actualType = await ad.detectContentType(item.url);
+            if (!actualType) return null;
+          } else if (/\bfilm\b/i.test(item.title || '')) {
+            actualType = 'movie';
+          }
+          if (actualType !== type) return null;
+          const id = indexResult(key, { ...item, type: actualType }, actualType);
+          const row = store.getContent(id);
+          return { id, row, score };
+        }));
+        return { ok: true, results: items.filter(Boolean) };
+      } catch (e) {
+        log.error(key, 'search', String(e).slice(0, 300), { query });
+        return { ok: false, error: String(e).slice(0, 300) };
+      }
+    });
+
+    // Limite l'attente réseau et distingue une panne d'une recherche sans résultat.
+    let timer;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), SEARCH_TIMEOUT_MS); });
+    const allResults = await Promise.race([Promise.allSettled(promises), timeout]);
+    clearTimeout(timer);
+    if (!allResults) throw new Error('Délai dépassé : aucun site source n’a confirmé la recherche.');
+
+    let successfulSources = 0;
+    let failedSources = 0;
+    for (const r of allResults) {
+      if (r.status === 'fulfilled') {
+        if (r.value.ok) successfulSources++;
+        else failedSources++;
+        for (const item of r.value.results || []) {
+          if (!found.has(item.id)) found.set(item.id, { row: item.row, score: item.score });
+        }
+      } else failedSources++;
+    }
+    if (!successfulSources || (failedSources && !found.size)) {
+      throw new Error('Les sites sources n’ont pas tous répondu ; impossible de confirmer une recherche sans résultat.');
+    }
+    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, MAX_SEARCH_RESULTS);
+  };
+}
+
+// ─── Cache de résolution des flux (Render : évite de tout refaire) ───
+function createResolutionCache() {
+  const cache = new Map();
+  return {
+    get(id) {
+      const entry = cache.get(id);
+      if (!entry) return null;
+      if (Date.now() - entry.ts >= entry.ttl) { cache.delete(id); return null; }
+      return entry.data;
+    },
+    set(id, data) {
+      if (!cache.has(id) && cache.size >= RESOLUTION_CACHE_MAX) {
+        cache.delete(cache.keys().next().value);
+      }
+      const empty = !data || !Array.isArray(data.streams) || data.streams.length === 0;
+      cache.set(id, { data, ts: Date.now(), ttl: empty ? EMPTY_RESULT_TTL_MS : RESOLUTION_CACHE_TTL_MS });
+    }
+  };
+}
+
+function registerHandlers(builder, { SITES, adapters }) {
+  const getImdbEntry = createImdbLookup();
+  const searchAll = createSearchAll({ SITES, adapters });
+  const resolutionCache = createResolutionCache();
+
+  builder.defineCatalogHandler(async (args) => {
+    const q = (args.extra && args.extra.search) || '';
+    if (!q.trim()) return { metas: [] };
+    try {
+      const res = await searchAll(q, args.type);
+      return { metas: res.filter((r) => r.row).map((r) => toMeta(r.row)) };
+    } catch (e) {
+      // Une panne amont ne doit pas se transformer en erreur 500 côté Stremio.
+      log.error('catalog', 'search', String(e).slice(0, 300), { query: q, type: args.type });
+      return { metas: [] };
+    }
+  });
+
+  builder.defineMetaHandler(async (args) => {
+    await discoverMovieSeriesBase(SITES, adapters);
+    if (String(args.id).startsWith('tt')) {
+      const entry = await getImdbEntry(args.id, args.type);
+      return { meta: (entry && entry.meta) || null };
+    }
+
+    const row = store.getContent(args.id);
+    if (!row) return { meta: null };
+    const meta = toMeta(row);
+    const pages = pagesForContent(args.id);
+    // Chaque saison ou spécial peut avoir sa propre URL tout en restant
+    // regroupée sous le même contenu Stremio.
+    for (const page of uniqueContentPages(pages)) {
+      const ad = adapters[page.site];
+      if (!ad) continue;
+      const pageUrl = page.url.split('#')[0];
+      try {
+        const detail = await ad.extractContent(pageUrl);
+        if (!detail) continue;
+        if (detail.type === 'series' && meta.type !== 'series') {
+          row.type = 'series';
+          meta.type = 'series';
+        }
+        const seasonFallback = page.season ?? explicitSeasonNumberFromTitle(detail.title);
+        if (detail.episodes && detail.episodes.length) {
+          for (const ep of detail.episodes) {
+            store.upsertEpisode(args.id, {
+              season: ep.season ?? seasonFallback ?? 1, episode: ep.episode,
+              title: ep.title, poster: ep.poster || ep.thumbnail, pageUrl
+            });
+          }
+          store.upsertPages(detail.episodes.map((ep) => {
+            const season = ep.season ?? seasonFallback ?? 1;
+            return {
+              url: `${pageUrl}#s=${season}&ep=${ep.episode}&v=${(ep.version || 'vf').toLowerCase()}`,
+              site: page.site, contentId: args.id, season, episode: ep.episode,
+              episodeTitle: ep.title, episodePoster: ep.poster || ep.thumbnail || null, status: 200
+            };
+          }));
+        }
+        store.upsertContent({
+          ...row, title: row.title, type: meta.type,
+          poster: row.poster || detail.poster, background: row.background || detail.background,
+          synopsis: row.synopsis || detail.synopsis, genres: row.genres?.length ? row.genres : detail.genres
+        });
+      } catch (err) {
+        log.error(page.site, 'meta-extract', String(err).slice(0, 300));
+      }
+    }
+
+    const eps = store.episodesFor(args.id);
+    const refreshed = store.getContent(args.id);
+    if (refreshed) Object.assign(meta, toMeta(refreshed));
+
+    if (eps && eps.length) {
+      const seen = new Set();
+      meta.videos = [];
+      for (const e of eps) {
+        const key = `${e.season}x${e.episode}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        meta.videos.push({
+          id: `${args.id}:${e.season}:${e.episode}`,
+          title: e.title || `Episode ${e.episode}`,
+          thumbnail: e.poster || (refreshed || row).poster || undefined,
+          season: e.season,
+          episode: e.episode
+        });
+      }
+    }
+    return { meta };
+  });
+
+  builder.defineStreamHandler(async (args) => {
+    await discoverMovieSeriesBase(SITES, adapters);
+
+    const cached = resolutionCache.get(args.id);
+    if (cached) return cached;
+
+    // Un identifiant natif inconnu (redémarrage Render, cache vidé) ne doit pas
+    // être mis en cache : Stremio le remettrait à jour après une nouvelle
+    // recherche, et une réponse vide figée bloquerait la lecture entre-temps.
+    const cacheable = !String(args.id).startsWith('tt');
+    const finish = (result) => {
+      if (cacheable) resolutionCache.set(args.id, result);
+      return result;
+    };
+
+    // Cas A : ID Cinemeta (tt0172495 ou tt0903747:1:2)
+    if (String(args.id).startsWith('tt')) {
+      try {
+        const parts = String(args.id).split(':');
+        const imdbId = parts[0];
+        const season = parts[1] ? parseInt(parts[1], 10) : 1;
+        const episode = parts[2] ? parseInt(parts[2], 10) : null;
+        const entry = await getImdbEntry(imdbId, args.type);
+        if (entry && entry.name) {
+          const searchRes = await searchAll(entry.name, args.type);
+          for (const sr of searchRes.slice(0, 3)) {
+            if (!sr.row) continue;
+            const pages = pagesForContent(sr.row.id);
+            if (!pages.length) continue;
+            const streams = await buildStreams(pages, { season, episode, version: null }, { adapters, SITES });
+            if (streams.length) return finish(streamResult(streams));
+          }
+        }
+      } catch (e) {
+        log.error('cinemeta', 'stream', String(e).slice(0, 300), { id: args.id });
+      }
+      return finish(streamResult([]));
+    }
+
+    // Cas B : ID natif FSF (fsf:anime:hash ou fsf:anime:hash:S1E2)
+    const video = parseContentVideoId(args.id);
+    if (!video) return streamResult([]);
+    const pages = pagesForContent(video.contentId);
+    if (!pages.length) return streamResult([]);
+    const streams = await buildStreams(pages, { season: video.season, episode: video.episode, version: null }, { adapters, SITES });
+    return finish(streamResult(streams));
+  });
+
+  return { searchAll };
+}
+
+module.exports = { registerHandlers, toMeta, streamResult, createSearchAll, createImdbLookup };

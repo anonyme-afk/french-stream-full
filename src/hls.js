@@ -1,41 +1,77 @@
 'use strict';
 
+// Réécriture de playlists HLS et signature des liens du relais.
+// Aucune requête réseau ici : uniquement des transformations de texte.
 const crypto = require('crypto');
+const { addonBaseUrl } = require('./config');
 
-const HLS_ALLOWED_HOSTS = new Set(['vidzy.org']);
+// Hôtes média que le relais accepte de servir. Volontairement restreint :
+// un relais ouvert sur Internet devient un proxy abusable en quelques heures.
+const MEDIA_HOST_PATTERNS = [
+  /^vidzy\.(?:cc|live|net|org)$/i,
+  /^(?:[a-z]{1,2}\d{0,3}\.)?vidzy\.(?:cc|live|net|org)$/i
+];
+
+const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*vidzy\.(?:cc|live|net|org)$/i;
+
+function hostAllowed(hostname) {
+  return MEDIA_HOST_PATTERNS.some((pattern) => pattern.test(hostname));
+}
 
 function safeMediaUrl(value) {
   try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    return url.protocol === 'https:' && (HLS_ALLOWED_HOSTS.has(host) || /^(?:u|v)\d+\.vidzy\.org$/.test(host)) ? url : null;
-  } catch { return null; }
-}
-
-function playlistSignature(url, referer) {
-  return crypto.createHmac('sha256', process.env.STREAM_PROXY_SECRET || process.env.BASE_URL || 'fsf-ephemeral-key')
-    .update(`${url.href}\n${referer}`).digest('hex');
-}
-
-function rewriteHlsPlaylist(playlist, playlistUrl, referer) {
-  const baseUrl = process.env.BASE_URL || 'https://french-stream-full.onrender.com';
-  const toRelay = (value) => {
-    let target;
-    try { target = safeMediaUrl(new URL(value, playlistUrl).href); } catch { return value; }
-    if (!target) return value;
-    const sig = playlistSignature(target, referer);
-    return new URL(`/stream-hls?src=${encodeURIComponent(target.href)}&referer=${encodeURIComponent(referer)}&sig=${sig}`, baseUrl).href;
-  };
-  return String(playlist)
-    .replace(/^(?!#)([^\s]+)$/gm, line => toRelay(line))
-    .replace(/\bURI="([^"]+)"/g, (all, uri) => `URI="${toRelay(uri)}"`);
+    const url = new URL(String(value));
+    if (url.protocol !== 'https:') return null;
+    if (url.username || url.password) return null;
+    return hostAllowed(url.hostname) ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 function isVidzyReferer(value) {
   try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && /(?:^|\.)vidzy\.(?:cc|live|net|org)$/i.test(url.hostname);
-  } catch { return false; }
+    const url = new URL(String(value));
+    return url.protocol === 'https:' && REFERER_PATTERN.test(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
-module.exports = { safeMediaUrl, playlistSignature, rewriteHlsPlaylist, isVidzyReferer };
+function signatureKey() {
+  return process.env.STREAM_PROXY_SECRET || addonBaseUrl();
+}
+
+function playlistSignature(url, referer) {
+  const href = typeof url === 'string' ? url : url.href;
+  return crypto.createHmac('sha256', signatureKey()).update(`${href}\n${referer}`).digest('hex');
+}
+
+function relayUrl(target, referer) {
+  const gateway = new URL('/stream-hls', addonBaseUrl());
+  gateway.searchParams.set('src', target.href);
+  gateway.searchParams.set('referer', referer);
+  gateway.searchParams.set('sig', playlistSignature(target, referer));
+  return gateway.href;
+}
+
+// Réécrit les URI relatives ou absolues d'une playlist (variantes, pistes audio,
+// clés, segments) vers le relais signé. Les URI d'hôtes non relayables sont au
+// moins rendues absolues : sinon une ligne relative comme « seg1.ts » serait
+// résolue par le lecteur contre l'URL du relais, donc au mauvais endroit.
+function rewriteHlsPlaylist(playlist, playlistUrl, referer) {
+  const base = typeof playlistUrl === 'string' ? playlistUrl : playlistUrl.href;
+  const toRelay = (value) => {
+    const trimmed = String(value).trim();
+    if (!trimmed || /^(?:data|blob):/i.test(trimmed)) return value;
+    let absolute;
+    try { absolute = new URL(trimmed, base).href; } catch { return value; }
+    const target = safeMediaUrl(absolute);
+    return target ? relayUrl(target, referer) : absolute;
+  };
+  return String(playlist)
+    .replace(/^(?!#)(\s*)(\S+)\s*$/gm, (all, indent, uri) => `${indent}${toRelay(uri)}`)
+    .replace(/\bURI="([^"]+)"/g, (all, uri) => `URI="${toRelay(uri)}"`);
+}
+
+module.exports = { safeMediaUrl, playlistSignature, rewriteHlsPlaylist, isVidzyReferer, relayUrl };

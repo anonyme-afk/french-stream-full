@@ -20,20 +20,8 @@ class AnimeAdapter extends DleAdapter {
   }
 
   parseSearchItems(html) {
-    const items = [];
-    const re = /<div\s+class='search-item'\s+onclick="location\.href='([^']+)'"[^>]*>([\s\S]{0,1200}?)<div\s+class='search-title'>([^<]+)<\/div>/gi;
-    for (const match of String(html || '').matchAll(re)) {
-      const img = match[2].match(/<img\b([^>]*)>/i)?.[1] || '';
-      const attrs = Object.fromEntries([...img.matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)].map(m => [m[1].toLowerCase(), decode(m[3])]));
-      const rawUrl = attrs['data-src'] || attrs['data-lazy-src'] || attrs['data-original'] || attrs.src || attrs['srcset']?.split(',')[0]?.trim().split(/\s+/)[0];
-      const fullTitle = decode(match[3]);
-      const year = Number((fullTitle.match(/\(((?:19|20)\d{2})\)\s*$/) || [])[1]) || null;
-      const title = fullTitle.replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '').trim();
-      const url = this.abs(match[1]);
-      if (!url || !title) continue;
-      items.push({ title, url, poster: rawUrl ? this.abs(rawUrl) : null, year, type: 'series' });
-    }
-    if (items.length) return items;
+    // Le parseur commun gère aussi les thèmes DLE qui changent l'ordre des
+    // attributs, utilisent un lien <a> ou chargent l'affiche paresseusement.
     return super.parseSearchItems(html);
   }
 
@@ -98,7 +86,11 @@ class AnimeAdapter extends DleAdapter {
     }
     // L'API épisodes peut échouer temporairement : cela ne transforme pas
     // une fiche anime en film. La fiche de la page est la source de vérité.
-    const isMovie = /\b(?:film|movie)\b/i.test(title) || /id=["']film-data["']/i.test(h);
+    // Le marqueur de la page prime : un titre contenant « Film » (One Piece
+    // Film: Red) reste une série si la page publie des épisodes.
+    const pageSaysMovie = /id=["']film-data["']/i.test(h);
+    const titleSaysMovie = /\b(?:film|movie)\b/i.test(title);
+    const isMovie = pageSaysMovie || (titleSaysMovie && episodes.length === 0);
     return { title, altTitles: [...new Set(altTitles)].slice(0, 10), year: yearM ? +yearM[1] : null, type: isMovie ? 'movie' : 'series', synopsis: desc, poster: poster ? this.abs(poster) : null, background: backdrop ? this.abs(backdrop) : null, genres, episodes, sources, newsId };
   }
 

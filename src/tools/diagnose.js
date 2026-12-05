@@ -32,6 +32,18 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
     const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
     console.log('parse-search-items =', dle.parseSearchItems(sample).length + ' items (attendu: 1)');
     assert.equal(dle.parseSearchItems(sample).length, 1);
+    const variedSearchHtml = `<div class="search-item" data-kind="series" onclick="location.href='/1498757-second-title.html'"><div class="search-info"><div class="search-title">Second Title (2024)</div></div><img data-src="/posters/second.jpg" alt="Second Title"></div><div class='search-item' onclick="location.href='/1498758-third-title.html'"><div class='search-title'>Third Title</div><img src='/posters/third.jpg'></div>`;
+    const variedSearchItems = dle.parseSearchItems(variedSearchHtml);
+    assert.equal(variedSearchItems.length, 2);
+    assert.equal(variedSearchItems[0].title, 'Second Title');
+    assert.equal(variedSearchItems[0].year, 2024);
+    assert.equal(variedSearchItems[0].poster, 'https://x.test/posters/second.jpg');
+    assert.equal(variedSearchItems[1].title, 'Third Title');
+    assert.equal(variedSearchItems[1].poster, 'https://x.test/posters/third.jpg');
+    const linkBasedHtml = `<div class="search-item"><a href="/1498759-link-based.html"><span class="search-title">Link Based</span></a><img src="/posters/link.jpg"></div>`;
+    assert.equal(dle.parseSearchItems(linkBasedHtml)[0].title, 'Link Based');
+    assert.equal(dle.parseSearchItems(linkBasedHtml)[0].url, 'https://x.test/1498759-link-based.html');
+    assert.equal(dle.parseSearchItems(linkBasedHtml)[0].poster, 'https://x.test/posters/link.jpg');
     assert.equal(detectContentType('<div id="serie-config" data-news-id="42"></div>'), 'series');
     assert.equal(detectContentType('<div id="film-data" data-newsid="43"></div>'), 'movie');
     assert.equal(detectContentType('<main class="not-a-content-page"></main>'), null);

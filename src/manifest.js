@@ -1,11 +1,12 @@
 'use strict';
 
 const ADDON_ID = 'org.frenchstreamfull.addon';
-const ADDON_VERSION = '2.5.0';
+const ADDON_VERSION = '2.5.1';
 const ADDON_NAME = 'French-Stream-Full';
+const DEFAULT_BASE_URL = 'https://french-stream-full.onrender.com';
 
-function createManifest(baseUrl = 'https://french-stream-full.onrender.com') {
-  const origin = String(baseUrl).replace(/\/+$/, '');
+function createManifest(baseUrl = DEFAULT_BASE_URL) {
+  const origin = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
   const logo = `${origin}/logo.png`;
   return {
     id: ADDON_ID,
@@ -16,12 +17,14 @@ function createManifest(baseUrl = 'https://french-stream-full.onrender.com') {
     background: logo,
     resources: ['catalog', 'meta', 'stream'],
     types: ['movie', 'series'],
+    // 'fsf:' couvre les fiches indexées, 'tt' les identifiants Cinemeta.
     idPrefixes: ['fsf:', 'tt'],
     catalogs: [
       { type: 'movie', id: 'fsf-movies', name: 'FSF Films', extra: [{ name: 'search', isRequired: false }] },
       { type: 'series', id: 'fsf-series', name: 'FSF Séries et anime', extra: [{ name: 'search', isRequired: false }] }
-    ]
+    ],
+    behaviorHints: { configurable: false }
   };
 }
 
-module.exports = { ADDON_ID, ADDON_VERSION, ADDON_NAME, createManifest };
+module.exports = { ADDON_ID, ADDON_VERSION, ADDON_NAME, DEFAULT_BASE_URL, createManifest };

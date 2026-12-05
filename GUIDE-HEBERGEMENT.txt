@@ -1,7 +1,7 @@
 HEBERGER FRENCH-STREAM-FULL SUR RENDER
 ======================================
 
-Version actuelle du projet : 2.5.0
+Version actuelle du projet : 2.5.1
 Identifiant Stremio stable : org.frenchstreamfull.addon
 Manifeste : https://french-stream-full.onrender.com/manifest.json
 
@@ -12,7 +12,7 @@ DEPLOIEMENT EXISTANT
   4. Le push vers `main` declenche le deploiement configure automatiquement.
   5. Attends le statut `Live`, puis verifie `/manifest.json` et `/health`.
   6. Le manifeste doit afficher le nom French-Stream-Full, l'identifiant ci-dessus,
-     la version 2.5.0 et les catalogues `fsf-movies` / `fsf-series`.
+     la version 2.5.1 et les catalogues `fsf-movies` / `fsf-series`.
   7. Pour les commits suivants, verifie dans Events qu'un deploiement automatique
      a bien ete cree. Si aucun evenement n'apparait, le push n'a pas ete deploye.
 
@@ -41,3 +41,7 @@ NOTES
   - Les recherches repartent des sites sources; aucun index ni journal n'est stocke sur disque.
   - Le service Render gratuit peut s'endormir apres une periode sans requete.
   - En local, `npm run dev` lance `addon.js` sur le port 7000 par defaut.
+  - `Lancer-Stremio-local.cmd` lance `stream-proxy.js` sur le port 3000 et fixe
+    `BASE_URL` sur cette machine, pour que le logo et le relais HLS restent locaux.
+  - En cas d'erreur de lecture HLS, verifier que le relais `/stream-hls` repond :
+    sans signature valide il renvoie 403, ce qui est le comportement attendu.

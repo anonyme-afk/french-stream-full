@@ -7,23 +7,23 @@ const { addonBuilder } = require('stremio-addon-sdk');
 module.exports = function (runner) {
   const { test } = runner;
 
-  runner.suite('Manifeste et ressources Stremio', () => {
-    test('ADDON_ID est défini et non vide', () => {
+  return runner.suite('Manifeste et ressources Stremio', async () => {
+    await test('ADDON_ID est défini et non vide', () => {
       assert.strictEqual(typeof ADDON_ID, 'string');
       assert.ok(ADDON_ID.length > 0);
     });
 
-    test('ADDON_VERSION est défini et non vide', () => {
+    await test('ADDON_VERSION est défini et non vide', () => {
       assert.strictEqual(typeof ADDON_VERSION, 'string');
       assert.ok(ADDON_VERSION.length > 0);
     });
 
-    test('ADDON_NAME est défini et non vide', () => {
+    await test('ADDON_NAME est défini et non vide', () => {
       assert.strictEqual(typeof ADDON_NAME, 'string');
       assert.ok(ADDON_NAME.length > 0);
     });
 
-    test('createManifest retourne un objet valide avec id, version, name', () => {
+    await test('createManifest retourne un objet valide avec id, version, name', () => {
       const m = createManifest('https://example.test/');
       assert.strictEqual(m.id, ADDON_ID);
       assert.strictEqual(m.version, ADDON_VERSION);
@@ -32,22 +32,22 @@ module.exports = function (runner) {
       assert.ok(m.logo);
     });
 
-    test('Manifeste déclare les ressources catalog, meta, stream', () => {
+    await test('Manifeste déclare les ressources catalog, meta, stream', () => {
       const m = createManifest('https://example.test/');
       assert.deepStrictEqual(m.resources, ['catalog', 'meta', 'stream']);
     });
 
-    test('Manifeste déclare les types movie et series', () => {
+    await test('Manifeste déclare les types movie et series', () => {
       const m = createManifest('https://example.test/');
       assert.deepStrictEqual(m.types, ['movie', 'series']);
     });
 
-    test('Manifeste déclare les idPrefixes fsf: et tt:', () => {
+    await test('Manifeste déclare les idPrefixes fsf: et tt:', () => {
       const m = createManifest('https://example.test/');
       assert.deepStrictEqual(m.idPrefixes, ['fsf:', 'tt']);
     });
 
-    test('Manifeste déclare deux catalogs (films et séries)', () => {
+    await test('Manifeste déclare deux catalogs (films et séries)', () => {
       const m = createManifest('https://example.test/');
       assert.strictEqual(m.catalogs.length, 2);
       assert.strictEqual(m.catalogs[0].id, 'fsf-movies');
@@ -56,7 +56,7 @@ module.exports = function (runner) {
       assert.strictEqual(m.catalogs[1].type, 'series');
     });
 
-    test('Chaque catalog a un extra search non requis', () => {
+    await test('Chaque catalog a un extra search non requis', () => {
       const m = createManifest('https://example.test/');
       for (const c of m.catalogs) {
         assert.ok(Array.isArray(c.extra));
@@ -64,12 +64,12 @@ module.exports = function (runner) {
       }
     });
 
-    test('Logo pointe vers l\'origin configurée', () => {
+    await test('Logo pointe vers l\'origin configurée', () => {
       const m = createManifest('https://mon-addon.onrender.com/');
       assert.strictEqual(m.logo, 'https://mon-addon.onrender.com/logo.png');
     });
 
-    test('SDK addonBuilder peut builder une interface avec manifest cohérent', () => {
+    await test('SDK addonBuilder peut builder une interface avec manifest cohérent', () => {
       const builder = new addonBuilder({
         id: 'test.addon', version: '1.0.0', name: 'test', description: 'test',
         resources: ['stream'], types: ['movie', 'series'], catalogs: []
