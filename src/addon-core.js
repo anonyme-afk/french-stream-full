@@ -198,11 +198,47 @@ function registerHandlers(builder, { SITES, adapters }) {
   const searchAll = createSearchAll({ SITES, adapters });
   const resolutionCache = createResolutionCache();
 
+  // Stremio n'envoie que du texte à la recherche catalogue, jamais l'année.
+  // Or l'année est le seul repère fiable pour reconnaître un titre entièrement
+  // traduit (« Attack on Titan » → « L'Attaque des Titans »). On la récupère via
+  // Cinemeta, une fois par recherche, et seulement si la recherche directe ne
+  // donne rien : dans le cas courant, cela ne coûte aucune requête de plus.
+  async function yearForTitle(query, type) {
+    try {
+      const url = `https://v3-cinemeta.strem.io/catalog/${type}/top/search=${encodeURIComponent(query)}.json`;
+      const res = await fetchText(url, { timeout: 5000, retries: 0 });
+      if (!res.ok) return null;
+      const metas = (JSON.parse(res.text) || {}).metas || [];
+      const m = metas.find((x) => String(x.name || '').trim().toLowerCase() === String(query).trim().toLowerCase()) || metas[0];
+      const year = String((m && (m.releaseInfo || m.year)) || '').match(/(?:19|20)\d{2}/);
+      return year ? year[0] : null;
+    } catch {
+      return null;
+    }
+  }
+
   builder.defineCatalogHandler(async (args) => {
     const q = (args.extra && args.extra.search) || '';
     if (!q.trim()) return { metas: [] };
     try {
-      const res = await searchAll(q, args.type);
+      let res = [];
+      try {
+        res = await searchAll(q, args.type);
+      } catch (e) {
+        log.error('catalog', 'search', String(e).slice(0, 300), { query: q, type: args.type });
+      }
+      if (!res.length) {
+        // Second essai avec l'année : retrouve les titres traduits sans jamais
+        // élargir la recherche quand elle a déjà répondu.
+        const year = await yearForTitle(q, args.type);
+        if (year) {
+          try {
+            res = await searchAll(q, args.type, { year });
+          } catch (e) {
+            log.error('catalog', 'search-year', String(e).slice(0, 300), { query: q, type: args.type, year });
+          }
+        }
+      }
       return { metas: res.filter((r) => r.row).map((r) => toMeta(r.row)) };
     } catch (e) {
       // Une panne amont ne doit pas se transformer en erreur 500 côté Stremio.
