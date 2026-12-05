@@ -43,6 +43,26 @@ module.exports = function (runner) {
       assert.equal(searchMatch('The Matrix', 'A Glitch in the Matrix', 'movie'), false);
     });
 
+    await test('un article différent ne fait pas perdre le titre', () => {
+      // Constat réel : Stremio envoie le titre Cinemeta « The Matrix », le site
+      // source publie « Matrix ». Le score tombait à 0.60, sous le seuil 0.72,
+      // donc le candidat était jeté et la recherche revenait vide alors que le
+      // film est bien présent. Idem « The Witcher », « The Last of Us »,
+      // « Les Soprano », « Une Vie ». Les vrais faux amis doivent rester refusés.
+      assert.equal(isMatch('The Matrix', 'Matrix'), true);
+      assert.equal(isMatch('Matrix', 'The Matrix'), true);
+      assert.equal(isMatch('The Witcher', 'Witcher'), true);
+      assert.equal(isMatch('The Last of Us', 'Last of Us'), true);
+      assert.equal(isMatch('Les Soprano', 'Soprano'), true);
+      assert.equal(isMatch('La Casa de Papel', 'Casa de Papel'), true);
+      assert.equal(isMatch('Une Vie', 'Vie'), true);
+      // Le faux ami doit rester refusé : l'article ne doit pas transformer
+      // « The Matrix » en correspondance avec « A Glitch in the Matrix ».
+      assert.equal(isMatch('The Matrix', 'A Glitch in the Matrix'), false);
+      assert.equal(isMatch('The Witcher', 'The Witcher Blood Origin'), true);
+      assert.equal(isMatch('Matrix', 'Animatrix'), false);
+    });
+
     await test('recherche normale ne répète pas les requêtes sans annotation de langue', () => {
       const { searchHasLanguageSuffix } = require('../utils/normalize');
       assert.equal(searchHasLanguageSuffix('Dune'), false);
@@ -50,6 +70,24 @@ module.exports = function (runner) {
       assert.equal(searchHasLanguageSuffix('Dune film'), false);
       assert.equal(searchHasLanguageSuffix('Dune (English)'), true);
       assert.equal(searchHasLanguageSuffix('One Piece VF'), true);
+    });
+
+    await test('un titre traduit n’est accepté que s’il est le seul candidat', () => {
+      // Constat réel : le site français publie « Les Évadés » là où Stremio
+      // envoie « The Shawshank Redemption ». Aucun rapprochement de texte n'est
+      // possible ; l'année seule ne suffirait pas (deux films peuvent partager
+      // une année), donc on n'accepte que lorsque le site ne renvoie qu'un
+      // candidat et que son année concorde à un an près.
+      const { bestSearchMatch } = require('../utils/normalize');
+      const seul = [{ title: 'Les Évadés', year: 1994 }];
+      assert.equal(bestSearchMatch('The Shawshank Redemption', seul, 'movie', { queryYear: '1994' }).length, 1);
+      // Deux candidats sans mot commun : impossible de trancher, on ne devine pas.
+      const ambigus = [{ title: 'Film A', year: 1994 }, { title: 'Film B', year: 1994 }];
+      assert.equal(bestSearchMatch('The Shawshank Redemption', ambigus, 'movie', { queryYear: '1994' }).length, 0);
+      // Année trop éloignée : refus, même avec un seul candidat.
+      assert.equal(bestSearchMatch('The Shawshank Redemption', seul, 'movie', { queryYear: '2020' }).length, 0);
+      // Sans année connue, aucun rapprochement deviné.
+      assert.equal(bestSearchMatch('The Shawshank Redemption', [{ title: 'Les Évadés' }], 'movie', {}).length, 0);
     });
 
     await test('catalogScore bonus saison pour type series', () => {

@@ -84,12 +84,16 @@ function createSearchAll({ SITES, adapters }) {
   // la recherche suivante est servie par l'autre source, immédiatement.
   const breaker = createBreaker();
 
-  return async function searchAll(query, type) {
-    const key = `${String(query || '').trim().toLowerCase()}|${type}`;
-    return cache.run(key, () => runSearchQuery(query, type));
+  return async function searchAll(query, type, opts = {}) {
+    // L'année vient de Cinemeta quand Stremio appelle la fiche. Elle sert à
+    // reconnaître un titre traduit (« The Shawshank Redemption » → « Les Évadés »),
+    // cas où aucun rapprochement de texte n'est possible.
+    const year = opts.year || null;
+    const key = `${String(query || '').trim().toLowerCase()}|${type}|${year || ''}`;
+    return cache.run(key, () => runSearchQuery(query, type, year));
   };
 
-  async function runSearchQuery(query, type) {
+  async function runSearchQuery(query, type, queryYear) {
     const discoveryPromise = discoverMovieSeriesBase(SITES, adapters);
     const found = new Map();
 
@@ -117,7 +121,7 @@ function createSearchAll({ SITES, adapters }) {
         const variants = searchVariantsWithFallback(query);
         for (const variant of variants.slice(0, 2)) {
           const batch = await ad.search(variant);
-          candidates = bestSearchMatch(variant, batch, type).slice(0, MAX_CANDIDATES);
+          candidates = bestSearchMatch(variant, batch, type, { queryYear }).slice(0, MAX_CANDIDATES);
           if (candidates.length) break;
         }
         const items = await Promise.all(candidates.map(async ({ item, score }) => {
@@ -305,7 +309,9 @@ function registerHandlers(builder, { SITES, adapters }) {
         const episode = parts[2] ? parseInt(parts[2], 10) : null;
         const entry = await getImdbEntry(imdbId, args.type);
         if (entry && entry.name) {
-          const searchRes = await searchAll(entry.name, args.type);
+          // Année Cinemeta : seul moyen sûr de reconnaître un titre traduit.
+          const entryYear = String(entry.meta && (entry.meta.year || entry.meta.releaseInfo) || '').match(/(?:19|20)\d{2}/);
+          const searchRes = await searchAll(entry.name, args.type, { year: entryYear ? entryYear[0] : null });
           for (const sr of searchRes.slice(0, 3)) {
             if (!sr.row) continue;
             const pages = pagesForContent(sr.row.id);

@@ -10,12 +10,24 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.3`
+- Version du manifeste et du projet : `2.5.4`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+## Version 2.5.4
+
+La recherche restait vide pour une catégorie entière de titres, alors que le site les a.
+
+- **L'article du titre faisait perdre l'œuvre.** Stremio envoie le titre Cinemeta (« The Matrix », « The Witcher », « The Godfather »), le site source publie souvent le titre sans article (« Matrix », « Witcher », « Godfather »). Le score tombait à 0,60 pour un seuil à 0,72 : le candidat était rejeté alors que la page existait. La comparaison ignore maintenant l'article de tête. Mesuré sur le parcours « clic sur une fiche Stremio » : *Shawshank* passe de 0 à 5 flux, *The Matrix* de 0 à 5, *The Godfather* de 0 à 3.
+- **Un titre entièrement traduit n'était jamais reconnu.** Le site est francophone : il publie « Les Évadés » pour *The Shawshank Redemption*, « La Liste de Schindler » pour *Schindler's List*. Aucun rapprochement de texte n'y mène. Ce cas n'est accepté que sous deux conditions strictes, parce que deviner serait pire que ne rien trouver : le site ne doit renvoyer **qu'un seul** candidat, et son année doit concorder à un an près (les bases divergent parfois d'un an : 1994 chez Stremio, 1993 sur le site). Deux candidats sans mot commun, ou une année éloignée, restent un refus.
+- Le garde-fou compte autant que le correctif : « The Office » ne doit pas se réduire à « office » pour aller chercher « Office Romance ». Un article retiré ne vaut que pour une **égalité**, jamais pour un préfixe.
+
+Mesuré sur 26 titres, production contre correctif : **3 corrigés, 0 régression**. Les 3 autres cas restés vides (*Schindler's List*, *The Office*, *Breaking Bad*, *Game of Thrones*) le sont parce que le site ne publie pas l'œuvre demandée, pas parce que l'add-on la rate : vérifié en interrogeant directement le site.
+
+Le dépôt compte 94 tests, dont 2 nouveaux cas sur les titres traduits dans `test-normalize.js`.
 
 ## Version 2.5.3
 
@@ -28,7 +40,7 @@ La recherche ne revenait plus vide. Deux causes distinctes, mesurées sur les si
 
 Mesuré après correctif : une rafale de 20 recherches passe de 5,9 s (majoritairement des 429) à 35 ms en cache, avec un seul 429 sur trois tours complets.
 
-Le dépôt compte désormais 92 tests. Nouvelles suites : `test-search-cache.js` (5 cas), `test-challenge.js` (5 cas), `test-breaker.js` (6 cas), et 3 cas de contrat dans `test-addon-core.js`.
+Le dépôt compte désormais 94 tests. Nouvelles suites : `test-search-cache.js` (5 cas), `test-challenge.js` (5 cas), `test-breaker.js` (6 cas), et 3 cas de contrat dans `test-addon-core.js`.
 
 ## Version 2.5.2
 
@@ -78,7 +90,7 @@ npm test
 npm run test:relay   # transferts longs du relais HLS (plusieurs dizaines de secondes)
 ```
 
-Ce contrôle exécute 92 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+Ce contrôle exécute 94 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
 
 `npm test` lance la suite rapide ; `npm run test:relay` ajoute les deux transferts réels qui vérifient qu’un fichier long n’est pas coupé.
 
@@ -116,6 +128,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.3`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.4`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).

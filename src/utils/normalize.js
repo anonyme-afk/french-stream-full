@@ -117,9 +117,36 @@ function searchHasLanguageSuffix(query) {
 }
 
 function bestSearchMatch(query, items, type, opts = {}) {
+  // Titre visiblement traduit : aucun mot significatif en commun. Dans ce cas
+  // seulement, l'année proche suffit à confirmer, et uniquement s'il n'y a
+  // qu'un candidat de cette année-là (sinon on ne peut pas trancher).
+  const queryWords = new Set(norm(query).split(/\s+/).filter((w) => w.length > 2));
+  const translated = (items || []).filter((item) => {
+    const words = norm(item.title).split(/\s+/).filter((w) => w.length > 2);
+    return !words.some((w) => queryWords.has(w));
+  });
+  // Un seul candidat traduit, et il doit porter l'année de la requête : sinon
+  // on prendrait le premier venu pour l'œuvre demandée.
+  const uniqueTranslated = translated.length === 1 ? translated[0] : null;
+  const translatedConfirmed = uniqueTranslated && opts.queryYear &&
+    uniqueTranslated.year && Math.abs(Number(opts.queryYear) - Number(uniqueTranslated.year)) <= 1;
+
   return searchVariants(query).map(variant => {
-    const matches = (items || []).filter(item => searchMatch(variant, item.title, type, { ...opts, candYear: item.year }));
-    return matches.map(item => ({ item, score: catalogScore(variant, item.title, type, { ...opts, candYear: item.year }) }));
+    const matches = (items || []).filter(item => {
+      const base = { ...opts, candYear: item.year };
+      if (translatedConfirmed && item === uniqueTranslated) {
+        return searchMatch(variant, item.title, type, { ...base, translatedCandidate: true });
+      }
+      return searchMatch(variant, item.title, type, base);
+    });
+    return matches.map(item => {
+      const base = { ...opts, candYear: item.year };
+      const isTranslated = translatedConfirmed && item === uniqueTranslated;
+      const s = catalogScore(variant, item.title, type, base);
+      // Un titre traduit confirmé par l'année passe le seuil sans devenir
+      // prioritaire : il reste derrière toute correspondance textuelle.
+      return { item, score: isTranslated ? Math.max(s, 0.73) : s };
+    });
   }).flat().sort((a, b) => b.score - a.score);
 }
 
@@ -140,9 +167,40 @@ function lev(a, b) {
   return 1 - dist / Math.max(m, n);
 }
 
+// Articles définis et indéfinis qui varient d'un catalogue à l'autre : Stremio
+// envoie le titre Cinemeta (« The Matrix », « The Witcher »), le site source
+// publie souvent le titre sans article (« Matrix », « Witcher »). Sans ce
+// traitement, le score tombait à 0.60 et le candidat était rejeté par le seuil.
+const LEADING_ARTICLES = /^(?:the|a|an|le|la|les|lo|los|las|el|il|gli|i|l|un|une|der|die|das|ein|eine|o|os|as|um|uma)\s+/;
+
+function stripLeadingArticle(value) {
+  let v = String(value || '');
+  for (let i = 0; i < 2; i++) {
+    const next = v.replace(LEADING_ARTICLES, '');
+    if (next === v) break;
+    v = next;
+  }
+  return v.trim();
+}
+
 // Score 0..1 : exact > contient > fuzzy. Annee = bonus/malus fort.
 function score(query, candidate, opts = {}) {
   const q = norm(query), c = norm(candidate);
+  if (!q || !c) return 0;
+  if (q === c) return 1;
+  const direct = scoreBare(q, c, opts);
+  // L'article ne sert qu'à reconnaître la MÊME œuvre : « The Matrix » et
+  // « Matrix ». L'étendre aux préfixes était trop permissif : « The Office »
+  // réduit à « office » devenait préfixe de « Office Romance », et une série
+  // inconnue passait devant la bonne. Seule l'égalité exacte est acceptée.
+  const qNoArticle = stripLeadingArticle(q);
+  const cNoArticle = stripLeadingArticle(c);
+  if (qNoArticle !== q && qNoArticle && qNoArticle === c) return 1;
+  if (cNoArticle !== c && cNoArticle && cNoArticle === q) return 1;
+  return direct;
+}
+
+function scoreBare(q, c, opts = {}) {
   if (!q || !c) return 0;
   if (q === c) return 1;
   // Les pages de série portent souvent le suffixe "Saison N" :
@@ -164,6 +222,16 @@ function score(query, candidate, opts = {}) {
 
 // Seuil : on refuse les faux amis (ex. animes aux titres proches)
 function isMatch(query, candidate, opts = {}) {
+  // Un site francophone publie les titres en français : Stremio envoie
+  // « The Shawshank Redemption », le site répond « Les Évadés ». Aucun
+  // rapprochement de texte n'est possible, et l'année ne suffit pas à elle
+  // seule à désigner l'œuvre (les bases divergent d'un an, et vingt films
+  // partagent la même année). On n'accepte donc ce cas que si le site ne
+  // renvoie QU'UN candidat : c'est ce que `bestSearchMatch` décide avant
+  // d'appeler `isMatch`, en posant `translatedCandidate`.
+  if (opts.translatedCandidate && opts.queryYear && opts.candYear) {
+    return Math.abs(Number(opts.queryYear) - Number(opts.candYear)) <= 1;
+  }
   const baseScore = score(query, candidate, opts);
   // Dynamic threshold: lower for very short queries to allow typos
   let thresh = opts.threshold ?? 0.72;
