@@ -117,6 +117,9 @@ class DleAdapter {
       this.adoptResponseBase(res.url);
       const text = await res.text().catch(() => '');
       clearTimeout(t);
+      // La recherche est elle aussi protégée par le défi anti-robot : sans le
+      // cookie, elle renvoie la page « Verification de votre navigateur » au
+      // lieu de résultats, et la recherche paraissait vide.
       if (text.includes('Verification de votre navigateur') && retry) {
         this.cookies = extractCookie(text, this.cookies);
         if (deadline - Date.now() > 250) return this.ajaxSearch(query, false, deadline);

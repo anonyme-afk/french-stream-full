@@ -70,6 +70,43 @@ module.exports = function (runner) {
       assert.equal(result.meta, null);
     });
 
+    await test('une source bloquée ne coupe pas les résultats de l’autre', async () => {
+      // Constat réel : le site anime répond 429 quelques minutes, et avant ce
+      // correctif TOUTE recherche revenait vide ("les sites sources n'ont pas
+      // tous répondu"). Une source épuisée ne doit plus masquer l'autre.
+      const movies = {
+        baseUrl: 'https://movies.test',
+        search: async () => [{ title: 'Dune', url: 'https://movies.test/1-dune.html', year: 2021, type: 'series' }],
+        detectContentType: async () => 'movie'
+      };
+      const animeBroken = { search: async () => { throw new Error('HTTP 429 recherche anime'); } };
+      const iface = buildWith({ movies, anime: animeBroken });
+      const result = await iface.get('catalog', 'movie', 'fsf-movies', { search: 'dune' });
+      assert.equal(result.metas.length, 1, 'le film trouvé doit être renvoyé malgré l’autre source en 429');
+      assert.equal(result.metas[0].name, 'Dune');
+    });
+
+    await test('deux sources en panne renvoient metas:[] sans lever', async () => {
+      const broken = { search: async () => { throw new Error('HTTP 429'); } };
+      const iface = buildWith({ movies: broken, anime: broken });
+      const result = await iface.get('catalog', 'movie', 'fsf-movies', { search: 'dune' });
+      assert.deepEqual(result.metas, []);
+    });
+
+    await test('le cache évite de relancer une recherche identique', async () => {
+      let searches = 0;
+      const movies = {
+        search: async () => { searches++; return [{ title: 'Alien', url: 'https://movies.test/9-alien.html', year: 1979, type: 'series' }]; },
+        detectContentType: async () => 'movie'
+      };
+      const iface = buildWith({ movies });
+      const first = await iface.get('catalog', 'movie', 'fsf-movies', { search: 'alien' });
+      const searchesAfterFirst = searches;
+      const second = await iface.get('catalog', 'movie', 'fsf-movies', { search: 'ALIEN' });
+      assert.equal(searches, searchesAfterFirst, 'la casse ne doit pas forcer une nouvelle recherche');
+      assert.deepEqual(second.metas, first.metas);
+    });
+
     await test('deux appels stream identiques ne relancent pas la résolution', async () => {
       let calls = 0;
       const server = http.createServer((req, res) => {

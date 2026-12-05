@@ -61,6 +61,28 @@ function sourceCookiesFor(host) {
   return host && !THIRD_PARTY_HOSTS.test(host) ? SOURCE_COOKIES : '';
 }
 
+// Défi anti-robot des sites sources.
+// Sans le cookie `fsschal`, une page de détail répond « Verification de votre
+// navigateur… » au lieu de la fiche. Les extracteurs n'y trouvent ni
+// `#film-data` ni `#serie-config` : `detectContentType` renvoyait null et
+// chaque candidat de recherche était jeté. Le site n'attend qu'un cookie posé
+// côté client, donc une seule nouvelle tentative suffit, et le cookie reste
+// dans le bocal par hôte pour les requêtes suivantes.
+const CHALLENGE_MARKER = /Verification de votre navigateur|Protection anti-robot/i;
+
+function isChallenge(text) {
+  return CHALLENGE_MARKER.test(String(text || ''));
+}
+
+// Le défi pose son cookie via `document.cookie = "nom=valeur; path=/; …"`.
+// On ne garde que la paire nom=valeur : les attributs ne sont pas des cookies.
+function challengeCookie(html) {
+  const m = String(html || '').match(/document\.cookie\s*=\s*["']([^"']+)["']/i);
+  if (!m) return null;
+  const pair = m[1].split(';')[0].trim();
+  return pair.includes('=') ? pair : null;
+}
+
 async function fetchText(url, opts = {}) {
   const timeout = opts.timeout || 7000;
   const retries = opts.retries ?? 1;
@@ -95,6 +117,19 @@ async function fetchText(url, opts = {}) {
 
       // Le délai doit couvrir la lecture du corps, pas seulement les en-têtes.
       const text = await res.text();
+
+      // Une seule nouvelle tentative, et seulement si le défi fournit un
+      // cookie : sans cookie, redemander la page donnerait le même défi.
+      if (opts.resolveChallenge !== false && attempt === 0 && retries >= 0 && isChallenge(text)) {
+        const pair = challengeCookie(text);
+        if (pair) {
+          jarSet(host, pair);
+          clearTimeout(timer);
+          releaseSlot();
+          return fetchText(url, { ...opts, resolveChallenge: false, retries: 0 });
+        }
+      }
+
       return { status: res.status, url: res.url, text, headers: res.headers, ok: res.ok };
     } catch (e) {
       lastErr = e;

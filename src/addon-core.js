@@ -12,6 +12,8 @@ const log = require('./logger');
 const { buildStreams, uniqueContentPages, parseContentVideoId } = require('./stream-builder');
 const { discoverMovieSeriesBase } = require('./site-discovery');
 const { explicitSeasonNumberFromTitle } = require('./utils/episodes');
+const { createSearchCache } = require('./search-cache');
+const { createBreaker } = require('./breaker');
 
 const IMDB_CACHE_TTL_MS = 3600_000;
 const IMDB_CACHE_MAX = 1000;
@@ -69,15 +71,47 @@ function createImdbLookup() {
 
 // ─── Recherche parallèle sur toutes les sources ───
 function createSearchAll({ SITES, adapters }) {
+  // `config/sites.json` annonce cacheSearchMinutes depuis toujours, mais rien
+  // n'était mémorisé : chaque recherche Stremio relançait une dizaine de
+  // requêtes (une par site, puis une détection de type par candidat). Les
+  // sites sources répondent 429 à ce rythme, d'où des recherches vides.
+  const configuredMinutes = Number(SITES.settings && SITES.settings.cacheSearchMinutes);
+  const cache = createSearchCache({
+    ttlMs: (Number.isFinite(configuredMinutes) && configuredMinutes > 0 ? configuredMinutes : 60) * 60 * 1000
+  });
+  // Une source qui répond 429 reste bloquée un moment ; continuer à l'interroger
+  // à chaque recherche entretenait le blocage. Le disjoncteur la met de côté :
+  // la recherche suivante est servie par l'autre source, immédiatement.
+  const breaker = createBreaker();
+
   return async function searchAll(query, type) {
+    const key = `${String(query || '').trim().toLowerCase()}|${type}`;
+    return cache.run(key, () => runSearchQuery(query, type));
+  };
+
+  async function runSearchQuery(query, type) {
     const discoveryPromise = discoverMovieSeriesBase(SITES, adapters);
     const found = new Map();
 
     const promises = Object.entries(adapters).map(async ([key, ad]) => {
+      // Source mise de côté : on n'envoie rien, et ce n'est pas une panne de
+      // la recherche en cours (l'autre source répond).
+      if (breaker.isOpen(key)) {
+        return { ok: true, skipped: true, results: [], error: 'source momentanément bloquée' };
+      }
       try {
         if (key === 'movies') {
+          // La découverte fournit le domaine courant. Si elle échoue alors que
+          // l'adaptateur a déjà une adresse (dernier domaine connu, ou
+          // configuration explicite), on continue : jeter les résultats d'une
+          // source qui répond pourtant laisserait l'utilisateur devant un
+          // écran vide.
           const status = await discoveryPromise;
-          if (!status.ok || !ad.baseUrl) throw new Error(status.error || 'Domaine films/séries introuvable');
+          // On ne bloque la recherche que si l'adaptateur n'a réellement
+          // aucune adresse à interroger.
+          if (!status.ok && !ad.baseUrl) {
+            throw new Error(status.error || 'Domaine films/séries introuvable');
+          }
         }
         let candidates = [];
         const variants = searchVariantsWithFallback(query);
@@ -101,8 +135,10 @@ function createSearchAll({ SITES, adapters }) {
           const row = store.getContent(id);
           return { id, row, score };
         }));
+        breaker.close(key);
         return { ok: true, results: items.filter(Boolean) };
       } catch (e) {
+        if (breaker.isBlockingError(e)) breaker.open(key);
         log.error(key, 'search', String(e).slice(0, 300), { query });
         return { ok: false, error: String(e).slice(0, 300) };
       }
@@ -130,7 +166,7 @@ function createSearchAll({ SITES, adapters }) {
       throw new Error('Les sites sources n’ont pas tous répondu ; impossible de confirmer une recherche sans résultat.');
     }
     return [...found.values()].sort((a, b) => b.score - a.score).slice(0, MAX_SEARCH_RESULTS);
-  };
+  }
 }
 
 // ─── Cache de résolution des flux (Render : évite de tout refaire) ───

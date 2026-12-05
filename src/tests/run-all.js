@@ -16,6 +16,9 @@ const FAST_SUITES = [
   './test-streams',
   './test-http-adapters',
   './test-addon-core',
+  './test-search-cache',
+  './test-challenge',
+  './test-breaker',
   './test-extract'
 ];
 

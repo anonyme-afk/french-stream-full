@@ -1,6 +1,6 @@
 {
   "name": "french-stream-full",
-  "version": "2.5.2",
+  "version": "2.5.3",
   "description": "French-Stream-Full — add-on Stremio pour films, séries et anime",
   "main": "addon.js",
   "type": "commonjs",

@@ -10,12 +10,25 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.2`
+- Version du manifeste et du projet : `2.5.3`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+## Version 2.5.3
+
+La recherche ne revenait plus vide. Deux causes distinctes, mesurées sur les sites réels.
+
+- **Le défi anti-robot des pages de détail était ignoré.** Une page demandée sans le cookie `fsschal` répond « Verification de votre navigateur… », pas la fiche. Aucun extracteur n'y trouvait `#film-data` ni `#serie-config`, donc `detectContentType` renvoyait `null` et **chaque candidat était jeté** : la recherche affichait zéro résultat alors que le site avait répondu normalement. `fetchText` pose maintenant le cookie du défi et rejoue la requête une seule fois ; le cookie reste dans le bocal par hôte. Vérifié : la même page passe de 1 893 octets (défi) à 107 585 octets (fiche).
+- **`cacheSearchMinutes` n'était appliqué nulle part.** La configuration annonçait 60 minutes depuis toujours, mais chaque recherche Stremio relançait une dizaine de requêtes (une par site, puis une détection de type **par candidat**). Les sites répondent `HTTP 429` à ce rythme, ce qui produisait des recherches vides puis entretenait le blocage. `src/search-cache.js` mémorise les recherches et regroupe les appels simultanés ; une panne sert le dernier résultat connu au lieu d'un écran vide, et une liste vide n'est jamais conservée.
+- **Disjoncteur par source.** Une source qui répond 429 est mise de côté de 1 à 10 minutes (`src/breaker.js`) : les recherches suivantes sont servies immédiatement par l'autre source, au lieu d'attendre un délai qui n'aboutit pas. C'est ce qui fait la différence entre « les anime ne marchent plus » et « les films continuent de marcher pendant que l'anime se calme ».
+- **Une source épuisée n'efface plus l'autre.** Une erreur sur une source ne fait plus échouer la recherche entière : les résultats de la source saine sont bien renvoyés. Et une découverte de domaine en échec n'annule les résultats films que si l'adaptateur n'a réellement aucune adresse.
+
+Mesuré après correctif : une rafale de 20 recherches passe de 5,9 s (majoritairement des 429) à 35 ms en cache, avec un seul 429 sur trois tours complets.
+
+Le dépôt compte désormais 92 tests. Nouvelles suites : `test-search-cache.js` (5 cas), `test-challenge.js` (5 cas), `test-breaker.js` (6 cas), et 3 cas de contrat dans `test-addon-core.js`.
 
 ## Version 2.5.2
 
@@ -65,7 +78,7 @@ npm test
 npm run test:relay   # transferts longs du relais HLS (plusieurs dizaines de secondes)
 ```
 
-Ce contrôle exécute 73 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+Ce contrôle exécute 92 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
 
 `npm test` lance la suite rapide ; `npm run test:relay` ajoute les deux transferts réels qui vérifient qu’un fichier long n’est pas coupé.
 
@@ -76,6 +89,8 @@ Pour le parcours complet, lance `Verifier-les-flux.cmd` sous Windows : il vérif
 - `src/manifest.js` : identité, version, logo et catalogues communs aux deux serveurs.
 - `src/config.js` : chargement de `config/sites.json` et résolution de `BASE_URL`.
 - `src/addon-core.js` : handlers `catalog`, `meta` et `stream`, partagés par les deux points d’entrée.
+- `src/search-cache.js` : cache des recherches (respecte `cacheSearchMinutes`) et regroupement des appels simultanés.
+- `src/breaker.js` : disjoncteur par source, pour ne plus harceler un site qui répond 429.
 - `src/stream-relay.js` : relais HLS signé (`/stream-hls`).
 - `src/hls.js` : réécriture de playlists et signature des liens.
 - `src/http.js` : client HTTP (délais, concurrence bornée, cookies par hôte).
@@ -101,6 +116,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.2`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.3`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).
