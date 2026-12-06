@@ -217,9 +217,56 @@ function registerHandlers(builder, { SITES, adapters }) {
     }
   }
 
+  // Catalogue sans recherche : Stremio demande la grille dès qu'on ouvre
+  // l'add-on, et il envoyait jusqu'ici une liste vide. L'utilisateur voyait
+  // donc une grille vide et en concluait que l'add-on ne marchait plus, alors
+  // que la recherche, elle, répondait. On lit maintenant le listing du site
+  // (« /films/ », « /series/ »), avec la même indexation que la recherche pour
+  // que la fiche et les flux suivent normalement.
+  async function browseCatalog(type, skip) {
+    await discoverMovieSeriesBase(SITES, adapters);
+    const wanted = type === 'movie' ? adapters.movies : null;
+    const ordered = [];
+    const seen = new Set();
+
+    for (const [key, ad] of Object.entries(adapters)) {
+      // Le catalogue séries mélange les deux sources : les anime y sont publiés
+      // comme des séries, exactement comme dans la recherche.
+      if (type === 'series' && key !== 'anime' && key !== 'movies') continue;
+      if (type === 'movie' && ad !== wanted) continue;
+      if (typeof ad.browse !== 'function') continue;
+      try {
+        const items = await ad.browse(type);
+        for (const item of items) {
+          const actualType = item.type || type;
+          if (actualType !== type) continue;
+          const id = indexResult(key, { ...item, type: actualType }, actualType);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const row = store.getContent(id);
+          if (row) ordered.push(row);
+        }
+      } catch (e) {
+        // Une source en panne ne doit pas vider la grille de l'autre.
+        log.error(key, 'catalog-browse', String(e).slice(0, 300), { type });
+      }
+    }
+
+    const start = Math.max(0, Number(skip) || 0);
+    return ordered.slice(start, start + MAX_SEARCH_RESULTS);
+  }
+
   builder.defineCatalogHandler(async (args) => {
     const q = (args.extra && args.extra.search) || '';
-    if (!q.trim()) return { metas: [] };
+    if (!q.trim()) {
+      try {
+        const rows = await browseCatalog(args.type, args.extra && args.extra.skip);
+        return { metas: rows.map((r) => toMeta(r)) };
+      } catch (e) {
+        log.error('catalog', 'browse', String(e).slice(0, 300), { type: args.type });
+        return { metas: [] };
+      }
+    }
     try {
       let res = [];
       try {

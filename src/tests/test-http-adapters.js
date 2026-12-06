@@ -19,6 +19,36 @@ module.exports = function (runner) {
       assert.strictEqual(detectContentType(''), null);
     });
 
+    await test('DleAdapter.parseListing lit les cartes du listing du site', () => {
+      // Markup reel de /films/ : le lien ET le libelle vivent dans la meme
+      // balise <a class="short-poster" href="…" alt="…">, et l'annee est
+      // publiee AVANT l'affiche dans « short-year ». Decouper sur les <div>
+      // echouait : « short-in », « short-year » et « short-title » contiennent
+      // tous « short » (mesure : 90 fragments pour 18 fiches, 0 resultat).
+      const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
+      const sample = '<div class="short"><div class="short-in nl">'
+        + '<div class="short-year"><a href="/index.php?do=xfsearch&amp;xf=2026">2026</a></div>'
+        + '<a class="short-poster img-box with-mask" href="/index.php?newsid=15141104" alt="Clayface">'
+        + '<img src="https://image.tmdb.org/t/p/w300/a.jpg" alt=" Clayface affiche " />'
+        + '</a><div class="short-title">Clayface</div></div></div>';
+      const items = dle.parseListing(sample);
+      assert.equal(items.length, 1, 'une carte doit donner une fiche');
+      assert.equal(items[0].title, 'Clayface');
+      assert.equal(items[0].url, 'https://x.test/index.php?newsid=15141104');
+      assert.equal(items[0].year, 2026);
+      assert.equal(items[0].poster, 'https://image.tmdb.org/t/p/w300/a.jpg');
+    });
+
+    await test('parseListing ignore les balises qui ne sont pas des fiches', () => {
+      const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
+      const bruit = '<a href="/index.php?do=xfsearch&amp;xf=HD">HD</a>'
+        + '<a href="/reglement.html">Règlement</a>'
+        + '<a class="short-poster" href="/index.php?newsid=42" alt="Vrai film"></a>';
+      const items = dle.parseListing(bruit);
+      assert.equal(items.length, 1);
+      assert.equal(items[0].title, 'Vrai film');
+    });
+
     await test('DleAdapter.parseSearchItems extrait un résultat valide', () => {
       const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
       const sample = `<div class='search-item' onclick="location.href='/1498756-naruto-test-2025.html'"><div class='search-poster'><img src='https://image.tmdb.org/t/p/w500/x.jpg' alt='Naruto Test' loading='lazy'></div><div class='search-info'><div class='search-title'>Naruto Test (2025)</div></div></div>`;

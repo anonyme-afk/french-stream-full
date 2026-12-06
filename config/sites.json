@@ -4,7 +4,10 @@
     "name": "French-Manga",
     "baseUrl": "https://w16.french-manga.net",
     "ajaxSearch": "/engine/ajax/search.php",
-    "episodesApi": "/engine/ajax/manga_episodes_api.php?id="
+    "episodesApi": "/engine/ajax/manga_episodes_api.php?id=",
+    "listing": {
+      "series": "/"
+    }
   },
   "movieSeriesSite": {
     "enabled": true,
@@ -13,8 +16,15 @@
     "discoveryUrl": "https://fstream.net/",
     "ajaxSearch": "/engine/ajax/search.php",
     "serieStatic": "/static/series/{id}.js",
-    "serieFallbacks": ["/data/eps_{id}.txt", "/ep-data.php?id={id}"],
-    "filmMenu": "/engine/ajax/film-menu.php?news_id={id}"
+    "serieFallbacks": [
+      "/data/eps_{id}.txt",
+      "/ep-data.php?id={id}"
+    ],
+    "filmMenu": "/engine/ajax/film-menu.php?news_id={id}",
+    "listing": {
+      "movie": "/films/",
+      "series": "/series/"
+    }
   },
   "redirectService": {
     "enabled": true,

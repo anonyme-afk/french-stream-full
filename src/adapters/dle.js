@@ -21,6 +21,17 @@ function extractCookie(html, cookieStore) {
   return cookieStore;
 }
 
+
+// Attributs d'une balise HTML, en minuscules. Partagé par les parseurs de
+// recherche et de listing : les deux lisent les mêmes cartes DLE.
+function tagAttrs(tag) {
+  const result = {};
+  for (const match of String(tag || '').matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)) {
+    result[match[1].toLowerCase()] = decode(match[3]);
+  }
+  return result;
+}
+
 class DleAdapter {
   constructor(siteKey, siteCfg, episodesApi) {
     this.siteKey = siteKey;
@@ -168,6 +179,78 @@ class DleAdapter {
       out.push({ title: title.replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '').slice(0, 150), url, poster: image ? this.abs(image) : null, year: year ? Number(year) : null, type: 'series' });
     }
     return out;
+  }
+
+  // Listing du site : les fiches récentes, telles qu'elles apparaissent sur
+  // « /films/ », « /series/ » ou la page d'accueil anime. C'est ce que Stremio
+  // demande quand l'utilisateur ouvre le catalogue sans rien taper : sans lui,
+  // la grille restait vide et l'add-on semblait mort.
+  //
+  // Le lien ET le libellé vivent dans la même balise :
+  //   <a class="short-poster …" href="/index.php?newsid=15141104" alt="Clayface">
+  // Découper le HTML sur les <div> ne fonctionne pas : « short-in »,
+  // « short-year » et « short-title » contiennent tous « short » et coupent
+  // chaque carte en cinq morceaux, si bien que le lien et son titre finissaient
+  // dans deux fragments différents (mesuré : 90 fragments pour 18 fiches).
+  parseListing(html) {
+    const source = String(html || '');
+    const out = [];
+    const seen = new Set();
+    const anchors = [...source.matchAll(/<a\b[^>]*>/gi)];
+
+    for (let index = 0; index < anchors.length; index++) {
+      const anchor = anchors[index];
+      const attrs = tagAttrs(anchor[0]);
+      const isPoster = /short-poster/i.test(attrs.class || '');
+      if (!isPoster && !/newsid=/i.test(attrs.href || '')) continue;
+
+      const url = this.abs(attrs.href);
+      if (!url || seen.has(url)) continue;
+
+      // Fenetre de la carte : de cette balise jusqu'a la suivante.
+      const stop = anchors[index + 1] ? anchors[index + 1].index : source.length;
+      const block = source.slice(anchor.index, Math.min(stop, anchor.index + 4000));
+
+      // Le libelle est porte par l'attribut alt de l'affiche ; le titre
+      // visible sert de repli sur les themes qui ne le renseignent pas.
+      let title = decode(attrs.alt || '').replace(/\s+affiche\s*$/i, '').trim();
+      if (!title) {
+        const titleTag = block.match(/<div[^>]*class=["'][^"']*short-title[^"']*["'][^>]*>([\s\S]{1,300}?)<\/div>/i);
+        title = decode((titleTag ? titleTag[1] : '').replace(/<[^>]*>/g, ' ')).trim();
+      }
+      if (!title) continue;
+
+      // L'annee est publiee juste avant l'affiche, dans « short-year ».
+      const before = source.slice(Math.max(0, anchor.index - 1200), anchor.index);
+      const years = [...before.matchAll(/class=["'][^"']*short-year[^"']*["'][^>]*>[\s\S]{0,160}?((?:19|20)\d{2})/gi)];
+      const year = years.length ? years[years.length - 1][1]
+        : (title.match(/\(((?:19|20)\d{2})\)\s*$/) || [])[1] || null;
+
+      const img = block.match(/<img\b[^>]*>/i);
+      const imageAttrs = tagAttrs(img && img[0]);
+      const image = imageAttrs['data-src'] || imageAttrs['data-lazy-src'] || imageAttrs['data-original']
+        || imageAttrs.src || (imageAttrs.srcset || '').split(',')[0].trim().split(/\s+/)[0];
+
+      seen.add(url);
+      out.push({
+        title: title.replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '').slice(0, 150),
+        url,
+        poster: image ? this.abs(image) : null,
+        year: year ? Number(year) : null
+      });
+    }
+    return out;
+  }
+
+  async browse(type) {
+    if (!this.baseUrl) await this.ensureBaseUrl();
+    if (!this.baseUrl) return [];
+    const path = (this.cfg && this.cfg.listing && this.cfg.listing[type]) || null;
+    if (!path) return [];
+    const r = await fetchText(this.baseUrl + path, { site: this.siteKey, timeout: 15000, retries: 0 });
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' listing ' + this.siteKey);
+    if (/trop de requ|too many requests/i.test(r.text)) throw new Error('Limite de requêtes du site ' + this.siteKey);
+    return this.parseListing(r.text).map((item) => ({ ...item, type }));
   }
 
   async search(query) {

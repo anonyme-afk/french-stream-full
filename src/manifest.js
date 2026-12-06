@@ -1,7 +1,7 @@
 'use strict';
 
 const ADDON_ID = 'org.frenchstreamfull.addon';
-const ADDON_VERSION = '2.5.6';
+const ADDON_VERSION = '2.5.7';
 const ADDON_NAME = 'French-Stream-Full';
 const DEFAULT_BASE_URL = 'https://french-stream-full.onrender.com';
 
