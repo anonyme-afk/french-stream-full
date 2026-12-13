@@ -10,12 +10,20 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.10`
+- Version du manifeste et du projet : `2.5.11`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+
+## Version 2.5.11
+
+Recherche plus souple et résolution de flux plus rapide.
+
+- **Les préfixes courts et les suffixes de type ne font plus perdre l’œuvre.** Une recherche « Mario Galaxy » trouvait « Super Mario Galaxy, le film » sur le site, mais le score tombait à 0.67 (sous le seuil 0.72) à cause du préfixe « Super » et du suffixe « le film ». Le score accepte maintenant les préfixes courts (deux mots au plus) et retire les suffixes de type avant comparaison. Les vrais faux amis restent refusés (« The Matrix » ne correspond pas à « A Glitch in the Matrix »).
+- **Résolution plus rapide.** Le plafond de requêtes sortantes passe de 8 à 16 pour éviter l’embouteillage quand les sources d’une fiche sont résolues en même temps, et un timeout n’est plus réessayé : réattendre 10 s sur une source muette ne donnait rien.
 
 ## Version 2.5.10
 
@@ -190,6 +198,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.10`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.11`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).

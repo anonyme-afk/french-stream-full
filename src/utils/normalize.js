@@ -242,9 +242,18 @@ function scoreBare(q, c, opts = {}) {
   // compare le titre de base avant de classer les variantes.
   const candidateBase = c.replace(/\s+(?:saison|season)\s+\d+(?:\s+.*)?$/, '').replace(/[\s\-–—:]+$/, '').trim();
   if (candidateBase === q) return 1;
+  // Un site francophone ajoute volontiers son type au titre (« Mario Galaxy, le
+  // film », « Sherlock - série ») : sans ce retrait, la requête exacte tombait à
+  // 0.70 et le candidat était écarté du seuil.
+  const withoutKind = c.replace(/\s*[-–—,:]?\s*(?:le\s+|la\s+|un\s+)?(?:film|movie|s[ée]rie|anime|manga|dessin anim[ée])\s*$/i, '').trim();
+  if (withoutKind && withoutKind !== c) {
+    const kindScore = scoreBare(q, withoutKind, opts);
+    if (kindScore > 0) return Math.min(1, kindScore);
+  }
   let s = 0;
   if (c.startsWith(`${q} `)) s = Math.max(s, 0.82);
   else if (c.includes(` ${q} `)) s = Math.max(s, 0.70);
+  else if (c.endsWith(` ${q}`) && c.slice(0, -(q.length + 1)).trim().split(/\s+/).length <= 2) s = Math.max(s, 0.85);
   if (q.startsWith(`${c} `)) s = Math.max(s, 0.68);
   s = Math.max(s, lev(q, c));
   // Bonus annee

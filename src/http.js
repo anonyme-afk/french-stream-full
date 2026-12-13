@@ -4,7 +4,11 @@ const log = require('./logger');
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-const MAX_CONCURRENT = 8;
+// Plafond de requêtes sortantes simultanées. Une fiche annonce souvent 20 sources
+// et les lecteurs HLS répondent lentement : à 8, les requêtes attendaient leur tour
+// et une fiche dépassait 25 s. Chaque hôte n'en reçoit jamais qu'une poignée
+// (les pages sont indexées par hôte dans le bocal de cookies), donc 16 reste sain.
+const MAX_CONCURRENT = 16;
 let active = 0;
 const queue = [];
 
@@ -133,7 +137,12 @@ async function fetchText(url, opts = {}) {
       return { status: res.status, url: res.url, text, headers: res.headers, ok: res.ok };
     } catch (e) {
       lastErr = e;
-      if (attempt < retries) await sleep(400 * (attempt + 1));
+      // Un timeout n'est pas un incident passager : réessayer une page qui n'a
+      // pas répondu en 10 s refaisait 10 s d'attente pour rien, et une fiche
+      // avec huit sources dépassait la demi-minute. Seules les erreurs
+      // immédiates (connexion refusée, réseau) méritent un second essai.
+      const timedOut = e && (e.name === 'AbortError' || e.name === 'TimeoutError');
+      if (attempt < retries && !timedOut) await sleep(400 * (attempt + 1));
     } finally {
       clearTimeout(timer);
       releaseSlot();
