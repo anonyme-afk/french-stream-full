@@ -19,7 +19,11 @@ const IMDB_CACHE_TTL_MS = 3600_000;
 const IMDB_CACHE_MAX = 1000;
 const SEARCH_TIMEOUT_MS = 15000;
 const MAX_SEARCH_RESULTS = 30;
-const MAX_CANDIDATES = 8;
+// Chaque candidat coûte une requête de détection au même site : à 8 candidats,
+// une seule recherche Stremio envoyait une dizaine de requêtes et déclenchait
+// le 429. Les cartes les mieux classées suffisent, les suivantes étant des
+// homonymes lointains.
+const MAX_CANDIDATES = 5;
 const RESOLUTION_CACHE_TTL_MS = 10 * 60 * 1000;
 const EMPTY_RESULT_TTL_MS = 2 * 60 * 1000;
 const RESOLUTION_CACHE_MAX = 500;
@@ -83,6 +87,20 @@ function createSearchAll({ SITES, adapters }) {
   // à chaque recherche entretenait le blocage. Le disjoncteur la met de côté :
   // la recherche suivante est servie par l'autre source, immédiatement.
   const breaker = createBreaker();
+  // La détection de type retéléchargeait la même fiche à chaque recherche
+  // (jusqu'à huit fois pour une seule requête). Le résultat ne change pas
+  // d'une minute à l'autre : une page déjà vue ne coûte plus rien.
+  const typeCache = new Map();
+  const TYPE_CACHE_MAX = 500;
+  const detectTypeCached = async (ad, key, url) => {
+    if (typeCache.has(url)) return typeCache.get(url);
+    const actualType = await ad.detectContentType(url);
+    if (actualType) {
+      if (typeCache.size >= TYPE_CACHE_MAX) typeCache.delete(typeCache.keys().next().value);
+      typeCache.set(url, actualType);
+    }
+    return actualType;
+  };
 
   return async function searchAll(query, type, opts = {}) {
     // L'année vient de Cinemeta quand Stremio appelle la fiche. Elle sert à
@@ -124,23 +142,23 @@ function createSearchAll({ SITES, adapters }) {
           candidates = bestSearchMatch(variant, batch, type, { queryYear }).slice(0, MAX_CANDIDATES);
           if (candidates.length) break;
         }
-        const items = await Promise.all(candidates.map(async ({ item, score }) => {
+        const items = [];
+        for (const { item, score } of candidates) {
           let actualType = item.type || 'series';
           if (key === 'movies' && typeof ad.detectContentType === 'function') {
             // La page elle-même décide : un titre contenant « film » ne suffit
             // pas, et une fiche anime intitulée « … le film » doit le rester.
-            actualType = await ad.detectContentType(item.url);
-            if (!actualType) return null;
+            actualType = await detectTypeCached(ad, key, item.url);
+            if (!actualType) continue;
           } else if (/\bfilm\b/i.test(item.title || '')) {
             actualType = 'movie';
           }
-          if (actualType !== type) return null;
+          if (actualType !== type) continue;
           const id = indexResult(key, { ...item, type: actualType }, actualType);
-          const row = store.getContent(id);
-          return { id, row, score };
-        }));
+          items.push({ id, row: store.getContent(id), score });
+        }
         breaker.close(key);
-        return { ok: true, results: items.filter(Boolean) };
+        return { ok: true, results: items };
       } catch (e) {
         if (breaker.isBlockingError(e)) breaker.open(key);
         log.error(key, 'search', String(e).slice(0, 300), { query });
