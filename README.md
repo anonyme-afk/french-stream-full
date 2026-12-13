@@ -10,12 +10,20 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.9`
+- Version du manifeste et du projet : `2.5.10`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+## Version 2.5.10
+
+Le catalogue entier devient accessible, et la lecture native ne dépend plus du bon vouloir de Stremio.
+
+- **Le listing était figé sur la page 1.** `browse` ignorait `extra.skip`, alors que le catalogue des films compte 1344 pages de 18 fiches : Stremio recevait toujours les mêmes 18 titres. La pagination du site (`cstart`) est maintenant suivie, une page Stremio correspondant à une page du site.
+- **Toutes les fiches de recherche étaient étiquetées « série »**, films compris, donc écartées avant même d’être vérifiées. Et l’anime n’avait aucune vérification de type. La page elle-même décide désormais, pour toutes les sources.
+- **Le relais HLS couvre maintenant tout flux qui exige un Referer**, et accepte aussi les hôtes fsvid. Stremio n’envoie pas ce Referer : la playlist s’ouvrait, mais chaque segment échouait en 403. Les garde-fous restent en place (hôte étranger → 400, signature falsifiée → 403).
 
 ## Version 2.5.9
 
@@ -134,7 +142,7 @@ npm test
 npm run test:relay   # transferts longs du relais HLS (plusieurs dizaines de secondes)
 ```
 
-Ce contrôle exécute 103 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+Ce contrôle exécute 105 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
 
 `npm test` lance la suite rapide ; `npm run test:relay` ajoute les deux transferts réels qui vérifient qu’un fichier long n’est pas coupé.
 
@@ -182,6 +190,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.9`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.10`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).
