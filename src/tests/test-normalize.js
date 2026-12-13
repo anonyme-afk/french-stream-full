@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { norm, lev, score, isMatch, catalogScore, parseSeasonEpisode, searchVariantsWithFallback, searchMatch } = require('../utils/normalize');
+const { norm, lev, score, isMatch, catalogScore, parseSeasonEpisode, searchVariants, searchVariantsWithFallback, searchMatch, bestSearchMatch } = require('../utils/normalize');
 const { filterEpisodeSources } = require('../utils/episodes');
 
 module.exports = function (runner) {
@@ -54,6 +54,19 @@ module.exports = function (runner) {
       assert.equal(isMatch('The Matrix', 'A Glitch in the Matrix'), false);
       assert.equal(isMatch('Matrix', 'Animatrix'), false);
       assert.equal(isMatch('Bad Day', 'Bad Director'), false);
+    });
+
+    await test('le nom français et le possessif anglais restent trouvables', () => {
+      // Relevé réel : le site publie « Dawson - Saison N » là où Stremio envoie
+      // « Dawson's Creek », et « Le Fabuleux Destin d'Amélie Poulain » pour
+      // « Amélie Poulain ».
+      const dawson = [1, 2, 3].map((i) => ({ title: `Dawson - Saison ${i}`, url: `u${i}`, type: 'series' }));
+      assert.ok(searchVariants("Dawson's Creek").includes('Dawson'));
+      assert.ok(searchVariants("Dawson's Creek").some((v) => /^dawson creek$/i.test(v)));
+      assert.equal(bestSearchMatch("Dawson's Creek", dawson, 'series').length, 3);
+      // Une même fiche ne revient pas deux fois (une par variante).
+      const duplicates = bestSearchMatch('Dune', [{ title: 'Dune', url: 'a' }, { title: 'Dune', url: 'a' }], 'movie');
+      assert.equal(duplicates.length, 1);
     });
 
     await test('un article différent ne fait pas perdre le titre', () => {

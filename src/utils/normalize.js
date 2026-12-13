@@ -77,6 +77,15 @@ function searchVariants(query) {
     const language = LANGUAGE_ALIASES.get(norm(rawTag));
     if (language) variants.push(`${base} ${language}`, `${base} [${language}]`, `${base} (${language})`);
   }
+  // Les sites francophones publient souvent le nom français : « Dawson » pour
+  // « Dawson's Creek », « Amélie » pour « Amélie Poulain ». Le premier mot d'un
+  // titre anglais est un candidat utile, et le seuil de correspondance décide
+  // ensuite s’il est pertinent.
+  const firstWord = base.replace(/['’]s\b/gi, '').trim().split(/\s+/)[0];
+  if (firstWord && firstWord.length >= 4 && firstWord.toLowerCase() !== base.toLowerCase()) variants.push(firstWord);
+  // Le possessif anglais ne doit pas séparer deux titres : « Dawson's » est
+  // « Dawson » pour le site.
+  if (/['’]s\b/.test(base)) variants.push(base.replace(/['’]s\b/gi, '').trim());
   return [...new Set(variants)].filter(value => value.toLowerCase() !== original.toLowerCase() || value === original);
 }
 
@@ -191,6 +200,10 @@ function bestSearchMatch(query, items, type, opts = {}) {
     // cherché comme « Breaking Bad ») réapparaissait quand même dans le
     // catalogue, puis Stremio affichait une fiche sans rapport.
     .filter(({ item, score, accepted }) => accepted || inTranslatedFamily(item) || score >= MATCH_THRESHOLD)
+    // Une même fiche peut revenir par plusieurs variantes de la requête
+    // (« Dawson's Creek », « Dawson », « Dawson Creek ») : on ne garde que son
+    // meilleur score, sinon les doublons occupent les places des vrais candidats.
+    .filter((entry, index, all) => all.findIndex((other) => other.item.url === entry.item.url) === index)
     .sort((a, b) => b.score - a.score);
 }
 
