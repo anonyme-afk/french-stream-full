@@ -10,12 +10,37 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.6`
+- Version du manifeste et du projet : `2.5.9`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies` et `fsf-series`
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
+
+## Version 2.5.9
+
+Les cartes de série du site sont enfin lues.
+
+- **Un format de réponse ignoré.** La recherche du site renvoie deux formes de cartes : un lien simple (`onclick="location.href=…"`), et une carte de série qui n’a **aucun href** : ses saisons vivent dans un attribut `data-seasons`. Seule la première était lue, les autres étaient jetées sans trace. « Sherlock » et « Breaking Bad » répondaient donc sur le site mais n’apparaissaient jamais dans Stremio.
+- Une carte peut désormais produire plusieurs entrées (une par saison, avec son poster), et les liens sont acceptés sous toutes leurs formes : `onclick`, `<a href>`, `data-href`, `data-url`.
+- Le suffixe de type affiché par le site (« Sherlock - série ») est retiré du titre : gardé, il empêchait le rapprochement avec la requête Stremio.
+
+Vérifié en direct : « Sherlock » passe de 0 à 2 fiches (12 épisodes), « Breaking Bad » de 0 à 1 fiche (62 épisodes), et un épisode résout 8 flux dont 3 natifs.
+
+## Version 2.5.8
+
+La lecture native revenait par défaut, et une recherche coûtait trop de requêtes.
+
+- **Le décodeur P.A.C.K.E.R. ne décodait plus les vraies pages.** Le bloc obfusqué est maintenant délimité par sa vraie parenthèse fermante (les chaînes qu’il contient comportent des `))`), au lieu d’une expression non gloutonne qui le coupait au milieu. Les pages de lecteurs comme fsvid étaient donc indécodables et finissaient en « lecteur externe ».
+- **Playlist HLS déclarée inaccessible alors qu’elle était juste lente.** Les playlists maîtres mettent parfois 5 à 6 s à répondre ; le délai est passé de 5 s à 10 s.
+- **Délai de page porté à 10 s** (au lieu de 4,5 s) : les sources d’une même fiche sont interrogées en parallèle et se gênaient entre elles.
+- **Moins de requêtes par recherche**, pour limiter le 429 des sites : la détection de type est séquentielle, plafonnée à 5 candidats (au lieu de 8 en parallèle) et mémorisée par page. Une recherche passe de 8-9 requêtes au même site à 7, et une recherche répétée n’en envoie plus aucune.
+- **Le seuil de correspondance s’applique aussi à l’affichage.** Un candidat écarté pour son score trop bas (0.40) réapparaissait quand même dans le catalogue.
+- **Nouvel outil de campagne** : `npm run campaign` teste l’add-on sur une liste large (films, séries et anime ; connus, niche, français, récents, titres inventés et fautes de frappe) et sépare « introuvable » de « source bloquée ».
+
+Résultats mesurés d’une famille à la fois, pour ne pas saturer les sites : films 25/31, anime 14/17 (12/12 des anime connus), séries 5/19. Les titres inventés ne renvoient rien (pas de faux positif), et les fautes de frappe échouent presque toutes.
+
+Deux limites restent hors de portée du code : les serveurs `r*.fsvid.lol` étaient injoignables au moment du contrôle (r1 à r4 refusent la connexion), et les sites sources limitent le débit (429) quand on enchaîne les recherches.
 
 ## Version 2.5.6
 
@@ -109,9 +134,19 @@ npm test
 npm run test:relay   # transferts longs du relais HLS (plusieurs dizaines de secondes)
 ```
 
-Ce contrôle exécute 97 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
+Ce contrôle exécute 103 tests locaux : manifeste, normalisation et scoring, store et indexeur, extraction et décodage PACKER, résolution d’embeds, pipeline de flux, relais HLS, adaptateurs et handlers Stremio. Aucun site externe n’est contacté.
 
 `npm test` lance la suite rapide ; `npm run test:relay` ajoute les deux transferts réels qui vérifient qu’un fichier long n’est pas coupé.
+
+Pour une campagne large (titres connus, niche, français, inconnus et fautes de frappe) :
+
+```powershell
+npm run campaign          # films, séries et anime
+npm run campaign:streams  # + résolution des flux
+npm run campaign -- --family=anime --delay=5000   # une famille, avec pauses
+```
+
+Les sites sources limitent le débit : une campagne trop rapide se bloque elle-même en 429, et l’outil marque alors ces cas « non testables » au lieu de les compter comme introuvables.
 
 Pour le parcours complet, lance `Verifier-les-flux.cmd` sous Windows : il vérifie 10 films, 10 séries et 10 anime, interroge le manifeste/catalogue/métadonnées/flux Render, compare avec les adaptateurs locaux, puis contrôle aussi les spéciaux de *One Punch Man* en saison 0. Les résultats restent dans la console et les URL complètes sont masquées.
 
@@ -147,6 +182,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.6`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.9`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).
