@@ -9,10 +9,15 @@ const { addonBaseUrl } = require('./config');
 // un relais ouvert sur Internet devient un proxy abusable en quelques heures.
 const MEDIA_HOST_PATTERNS = [
   /^vidzy\.(?:cc|live|net|org)$/i,
-  /^(?:[a-z]{1,2}\d{0,3}\.)?vidzy\.(?:cc|live|net|org)$/i
+  /^(?:[a-z]{1,2}\d{0,3}\.)?vidzy\.(?:cc|live|net|org)$/i,
+  // fsvid passe par le même relais : ses playlists exigent aussi un Referer
+  // que Stremio ne sait pas envoyer. Le relais reste borné à ces hôtes et
+  // signe chaque URL.
+  /^[a-z]{1,2}\d{0,3}\.fsvid\.lol$/i,
+  /^fsvid\.lol$/i
 ];
 
-const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*vidzy\.(?:cc|live|net|org)$/i;
+const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*(?:vidzy\.(?:cc|live|net|org)|fsvid\.lol)$/i;
 
 function hostAllowed(hostname) {
   return MEDIA_HOST_PATTERNS.some((pattern) => pattern.test(hostname));

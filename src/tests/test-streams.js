@@ -265,6 +265,15 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
+    await test('le relais HLS sert aussi fsvid, et refuse les hôtes étrangers', () => {
+      // Même besoin que Vidzy : les playlists fsvid exigent un Referer que
+      // Stremio n'envoie pas. Le relais reste borné à ces hôtes.
+      assert.ok(safeMediaUrl('https://r1.fsvid.lol/hls2/x/master.m3u8'));
+      assert.equal(safeMediaUrl('https://example.test/segment.ts'), null);
+      assert.equal(isVidzyReferer('https://fsvid.lol/embed-abc.html'), true);
+      assert.equal(isVidzyReferer('https://evil.test/'), false);
+    });
+
     await test('le relais HLS réécrit variantes, audio, clés et segments signés', () => {
       const previousBase = process.env.BASE_URL;
       process.env.BASE_URL = 'https://addon.test';

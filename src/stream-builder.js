@@ -8,7 +8,7 @@
 const { probeStream } = require('./probe');
 const { resolveDirectStream } = require('./stream-resolver');
 const { resolveEmbed } = require('./embed-resolver');
-const { relayUrl } = require('./hls');
+const { relayUrl, safeMediaUrl } = require('./hls');
 const log = require('./logger');
 const streamCache = require('./stream-cache');
 
@@ -235,6 +235,14 @@ async function buildStreams(pages, want = {}, ctx = {}) {
               return null;
             }
             if (probe.compatible && probe.streamType !== 'dash') {
+              // Un HLS qui exige un Referer ne peut pas être lu par Stremio
+              // directement (ni Windows, ni l'app web n'envoient ce Referer),
+              // et tous ses segments échoueraient en 403. Le relais, lui, le
+              // sert avec les bons en-têtes et réécrit les segments.
+              if (direct.streamType === 'hls' && safeMediaUrl(direct.url)) {
+                return makeDirectStream(title, epT, hn, s.quality, relayUrl(new URL(direct.url), selectedReferer), lang,
+                  sourceReferer, bingeGroup, { request: { 'User-Agent': BROWSER_UA } }, { proxyReason: 'hls-gateway' });
+              }
               const proxyHeaders = directType
                 ? (direct.streamType === 'hls' ? nativeHlsHints(direct.url, selectedReferer) : { request: { Referer: selectedReferer, 'User-Agent': BROWSER_UA } })
                 : { request: { Referer: s.url, 'User-Agent': BROWSER_UA } };

@@ -25,6 +25,17 @@ class AnimeAdapter extends DleAdapter {
     return super.parseSearchItems(html);
   }
 
+  // Type réel d'une fiche : la page décide (même règle que extractContent).
+  // Sans cela, la recherche indexait tout en « series » et un film d'anime
+  // demandé comme film ne ressortait jamais.
+  async detectContentType(pageUrl) {
+    const r = await fetchText(pageUrl, { site: this.siteKey, timeout: 8000, retries: 0 });
+    if (!r.ok) return null;
+    if (/id=["']serie-config["']/i.test(r.text)) return 'series';
+    if (/id=["']film-data["']/i.test(r.text)) return 'movie';
+    return null;
+  }
+
   async extractContent(pageUrl) {
     const r = await fetchText(pageUrl, { site: this.siteKey });
     if (!r.ok) throw new Error('HTTP ' + r.status + ' sur ' + pageUrl);

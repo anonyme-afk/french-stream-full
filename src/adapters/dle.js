@@ -283,15 +283,30 @@ class DleAdapter {
     return out;
   }
 
-  async browse(type) {
+  // Stremio demande la grille par pages (`extra.skip`), mais le listing n'était
+  // lu qu'une fois : la page 1 sur 1344, donc les mêmes 18 titres à chaque
+  // défilement, et tout le reste du catalogue invisible. Le site expose sa
+  // pagination en `cstart` (20 fiches par page), donc une page Stremio
+  // correspond directement à une page du site.
+  async browse(type, skip = 0) {
     if (!this.baseUrl) await this.ensureBaseUrl();
     if (!this.baseUrl) return [];
     const path = (this.cfg && this.cfg.listing && this.cfg.listing[type]) || null;
     if (!path) return [];
-    const r = await fetchText(this.baseUrl + path, { site: this.siteKey, timeout: 15000, retries: 0 });
+    const url = this.listingUrl(path, skip);
+    const r = await fetchText(url, { site: this.siteKey, timeout: 15000, retries: 0 });
     if (!r.ok) throw new Error('HTTP ' + r.status + ' listing ' + this.siteKey);
     if (/trop de requ|too many requests/i.test(r.text)) throw new Error('Limite de requêtes du site ' + this.siteKey);
     return this.parseListing(r.text).map((item) => ({ ...item, type }));
+  }
+
+  // `/films/` est la première page ; au-delà, le site attend
+  // `/index.php?cstart=N&do=cat&category=films`.
+  listingUrl(path, skip) {
+    const offset = Math.max(0, Number(skip) || 0);
+    if (!offset) return this.baseUrl + path;
+    const category = String(path).replace(/^\/+|\/+$/g, '').split('/')[0] || 'films';
+    return `${this.baseUrl}/index.php?cstart=${offset}&do=cat&category=${encodeURIComponent(category)}`;
   }
 
   async search(query) {

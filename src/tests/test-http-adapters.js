@@ -49,6 +49,16 @@ module.exports = function (runner) {
       assert.equal(items[0].title, 'Vrai film');
     });
 
+    await test('browse suit la pagination du listing au lieu de relire la page 1', () => {
+      // Le listing compte des milliers de pages (1344 pour les films) : sans
+      // `skip`, Stremio recevait toujours les mêmes 18 titres.
+      const dle = new DleAdapter('test', { baseUrl: 'https://x.test', listing: { movie: '/films/' } });
+      assert.strictEqual(dle.listingUrl('/films/', 0), 'https://x.test/films/');
+      assert.strictEqual(dle.listingUrl('/films/', 20), 'https://x.test/index.php?cstart=20&do=cat&category=films');
+      assert.strictEqual(dle.listingUrl('/series/', 40), 'https://x.test/index.php?cstart=40&do=cat&category=series');
+      assert.strictEqual(dle.listingUrl('/films/', undefined), 'https://x.test/films/');
+    });
+
     await test('DleAdapter.parseSearchItems extrait un résultat valide', () => {
       const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
       const sample = `<div class='search-item' onclick="location.href='/1498756-naruto-test-2025.html'"><div class='search-poster'><img src='https://image.tmdb.org/t/p/w500/x.jpg' alt='Naruto Test' loading='lazy'></div><div class='search-info'><div class='search-title'>Naruto Test (2025)</div></div></div>`;

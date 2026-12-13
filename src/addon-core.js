@@ -145,9 +145,11 @@ function createSearchAll({ SITES, adapters }) {
         const items = [];
         for (const { item, score } of candidates) {
           let actualType = item.type || 'series';
-          if (key === 'movies' && typeof ad.detectContentType === 'function') {
+          if (typeof ad.detectContentType === 'function') {
             // La page elle-même décide : un titre contenant « film » ne suffit
             // pas, et une fiche anime intitulée « … le film » doit le rester.
+            // Vaut pour toutes les sources, anime compris : sans cela, un
+            // film d'anime demandé comme film ne ressortait jamais.
             actualType = await detectTypeCached(ad, key, item.url);
             if (!actualType) continue;
           } else if (/\bfilm\b/i.test(item.title || '')) {
