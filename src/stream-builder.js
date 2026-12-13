@@ -13,6 +13,11 @@ const log = require('./logger');
 const streamCache = require('./stream-cache');
 
 const MAX_SOURCES_PER_PAGE = 8;
+// Budget par source : au-delà, elle est abandonnée au profit de la suivante.
+// Les hébergeurs HLS répondent lentement (2 à 11 s observés pour une seule
+// playlist chez Vidzy) : un budget trop court jetait des sources valides et
+// la fiche ressortait vide. Celui-ci borne une source vraiment muette.
+const SOURCE_BUDGET_MS = 25000;
 // Même User-Agent complet que http.js : la variante tronquée se fait refuser
 // en 403 par certains hébergeurs de playlist HLS.
 const BROWSER_UA = require('./http').DEFAULT_UA;
@@ -195,11 +200,38 @@ async function buildStreams(pages, want = {}, ctx = {}) {
       // Déduplication par URL
       const seenUrls = new Set();
       list = list.filter((s) => s && s.url && !seenUrls.has(s.url) && seenUrls.add(s.url));
+      // Les lecteurs connus pour donner un flux direct passent en premier :
+      // c'est ce qui décide de la qualité perçue (lecture native ou lecteur
+      // externe) quand la fiche annonce plus de sources qu'on n'en traite.
+      const priority = ['premium', 'fsvid', 'vidzy', 'uqload', 'voe', 'dood', 'filemoon', 'vidoza', 'netu', 'luluvid'];
+      const rank = (s) => {
+        const text = String(s.host || s.url || '').toLowerCase();
+        const index = priority.findIndex((p) => text.includes(p));
+        return index < 0 ? priority.length : index;
+      };
+      list = [...list].sort((a, b) => rank(a) - rank(b));
 
       const ref = referer(p.site);
       const sourceReferer = /^https?:\/\//i.test(p.url) ? p.url : ref;
 
       const resolveOne = async (s) => {
+        // Chaque source est bornée : sans cela, une page muette occupait le
+        // créneau jusqu'à ses propres délais, et la fiche entière attendait.
+        let timer;
+        const budget = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            log.warn(p.site, 'stream-budget', `Source abandonnée après ${SOURCE_BUDGET_MS} ms: ${s.url.slice(0, 80)}`);
+            resolve(null);
+          }, SOURCE_BUDGET_MS);
+        });
+        try {
+          return await Promise.race([resolveSource(s), budget]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const resolveSource = async (s) => {
         const lang = s.lang || 'fr';
         const hn = hostName(s, p);
         const epT = epTag(s, want);

@@ -48,7 +48,7 @@ async function probeResource(url, timeout, referer) {
 // une playlist maître légère) : un délai trop court fait échouer la lecture
 // pour une playlist parfaitement valide, puis le flux est classé « lecteur
 // externe » au lieu d'être lu nativement.
-const HLS_PLAYLIST_TIMEOUT_MS = 10000;
+const HLS_PLAYLIST_TIMEOUT_MS = 20000;
 
 async function fetchHlsPlaylist(url, referer, timeout = HLS_PLAYLIST_TIMEOUT_MS) {
   const headers = { 'User-Agent': UA, Accept: '*/*' };
@@ -134,7 +134,10 @@ async function probeHls(head, url, referer, minHlsSeconds) {
   try {
     master = await fetchHlsPlaylist(playlistUrl, requestReferer);
   } catch (error) {
-    return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS playlist inaccessible (${error.name || 'erreur réseau'})` };
+    // Un hébergeur lent n'est pas un flux mort : l'URL reste proposée à
+    // Stremio, qui saura réessayer lui-même. La rejeter ici transformait un
+    // flux valide en simple « lecteur externe ».
+    return { ...head, streamType: 'hls', isTooSmall: false, compatible: true, uncertain: true, reason: `HLS lent (${error.name || 'réseau'})` };
   }
   const text = master.text || '';
   if (!master.ok || !text.includes('#EXTM3U')) {
@@ -150,7 +153,7 @@ async function probeHls(head, url, referer, minHlsSeconds) {
       try {
         body = await fetchHlsPlaylist(variantUrl, requestReferer);
       } catch (error) {
-        return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS variant inaccessible (${error.name || 'erreur réseau'})` };
+        return { ...head, streamType: 'hls', isTooSmall: false, compatible: true, uncertain: true, reason: `HLS variante lente (${error.name || 'réseau'})` };
       }
       if (!body.ok || !body.text?.includes('#EXTM3U')) {
         return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS variant playlist HTTP ${body.status || 0}` };
@@ -161,7 +164,7 @@ async function probeHls(head, url, referer, minHlsSeconds) {
         return { ...head, streamType: 'hls', compatible: false, isTooSmall: true, durationSec: Math.round(total), reason: 'hls court' };
       }
       const media = await checkPlaylistMedia(body.text, body.url || variantUrl, requestReferer, minHlsSeconds);
-      if (media && !media.ok) {
+      if (media && !media.ok && !/HTTP 0$/.test(media.reason || "")) {
         return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: media.reason };
       }
       return { ...head, streamType: 'hls', isTooSmall: false, compatible: true, variantUrl, reason: 'hls-master' };
@@ -173,7 +176,7 @@ async function probeHls(head, url, referer, minHlsSeconds) {
       return { ...head, streamType: 'hls', compatible: false, isTooSmall: true, durationSec: Math.round(total), reason: 'hls court' };
     }
     const media = await checkPlaylistMedia(text, playlistUrl, requestReferer, minHlsSeconds);
-    if (media && !media.ok) {
+    if (media && !media.ok && !/HTTP 0$/.test(media.reason || "")) {
       return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: media.reason };
     }
     // Playlist média : les URI doivent être absolues pour Stremio.
