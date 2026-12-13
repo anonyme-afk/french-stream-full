@@ -46,18 +46,29 @@ module.exports = function (runner) {
       assert.deepStrictEqual(m.idPrefixes, ['fsf:', 'tt']);
     });
 
-    await test('Manifeste déclare deux catalogs (films et séries)', () => {
+    await test('Manifeste déclare nos deux catalogs (films et séries)', () => {
       const m = createManifest('https://example.test/');
-      assert.strictEqual(m.catalogs.length, 2);
-      assert.strictEqual(m.catalogs[0].id, 'fsf-movies');
-      assert.strictEqual(m.catalogs[0].type, 'movie');
-      assert.strictEqual(m.catalogs[1].id, 'fsf-series');
-      assert.strictEqual(m.catalogs[1].type, 'series');
+      const ours = m.catalogs.filter((c) => c.id.startsWith('fsf-'));
+      assert.strictEqual(ours.length, 2);
+      assert.strictEqual(ours[0].id, 'fsf-movies');
+      assert.strictEqual(ours[0].type, 'movie');
+      assert.strictEqual(ours[1].id, 'fsf-series');
+      assert.strictEqual(ours[1].type, 'series');
     });
 
-    await test('Chaque catalog a un extra search non requis', () => {
+    await test('Manifeste déclare aussi les catalogues Cinemeta', () => {
+      // L'utilisateur navigue dans les fiches officielles (tt…) et l'addon ne
+      // fait que résoudre leurs flux, comme Torrentio.
       const m = createManifest('https://example.test/');
-      for (const c of m.catalogs) {
+      const cinemeta = m.catalogs.filter((c) => ['top', 'year', 'imdbRating'].includes(c.id));
+      assert.ok(cinemeta.length >= 6);
+      assert.ok(cinemeta.some((c) => c.type === 'movie' && c.id === 'top'));
+      assert.ok(cinemeta.some((c) => c.type === 'series' && c.id === 'top'));
+    });
+
+    await test('Nos catalogs ont un extra search non requis', () => {
+      const m = createManifest('https://example.test/');
+      for (const c of m.catalogs.filter((x) => x.id.startsWith('fsf-'))) {
         assert.ok(Array.isArray(c.extra));
         assert.ok(c.extra.some((e) => e.name === 'search' && e.isRequired === false));
       }

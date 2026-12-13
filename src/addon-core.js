@@ -8,6 +8,7 @@ const store = require('./store');
 const { indexResult, pagesForContent } = require('./indexer');
 const { searchVariantsWithFallback, bestSearchMatch } = require('./utils/normalize');
 const { fetchText } = require('./http');
+const cinemeta = require('./cinemeta');
 const log = require('./logger');
 const { buildStreams, uniqueContentPages, parseContentVideoId } = require('./stream-builder');
 const { discoverMovieSeriesBase } = require('./site-discovery');
@@ -278,6 +279,11 @@ function registerHandlers(builder, { SITES, adapters }) {
 
   builder.defineCatalogHandler(async (args) => {
     const q = (args.extra && args.extra.search) || '';
+    // Catalogues Cinemeta : Stremio affiche leurs fiches officielles (`tt…`)
+    // et notre handler de flux les résout ensuite, comme Torrentio.
+    if (cinemeta.handles(args.type, args.id)) {
+      return { metas: await cinemeta.fetchCatalog({ type: args.type, id: args.id, search: q, skip: args.extra && args.extra.skip }) };
+    }
     if (!q.trim()) {
       try {
         const rows = await browseCatalog(args.type, args.extra && args.extra.skip);
