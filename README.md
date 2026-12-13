@@ -10,13 +10,22 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.14`
+- Version du manifeste et du projet : `2.5.15`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies`, `fsf-series`, plus six catalogues Cinemeta (populaires, par année, mieux notés)
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
 
+
+## Version 2.5.15
+
+Les titres longs, traduits ou mal orthographiés sont de nouveau trouvés.
+
+- **Un titre plus long que la recherche ne la perd plus.** Le site publie souvent le titre complet (« Le Fabuleux Destin d’Amélie Poulain », « Super Mario Galaxy, le film ») alors que Stremio envoie le titre court (« Amélie Poulain »). La couverture des mots du titre est maintenant prise en compte, avec des règles distinctes selon la longueur de la requête.
+- **Un titre publié dans une autre langue est reconnu** quand son début ressemble à la recherche : « Hereditary » trouve « Hérédité ».
+- **Les faux amis restent refusés** : « The Matrix » ne correspond pas à « A Glitch in the Matrix », ni « Matrix » à « Animatrix », ni « Bad Day » à « Bad Director ».
+- Vérifié sur les sites : « Amélie Poulain », « Hereditary », « Mario Galaxy » et « Plus belle la vie » sont trouvés. Cette dernière est publiée par le site comme un film (pas de saison), donc elle n’apparaît que dans le catalogue des films.
 
 ## Version 2.5.14
 
@@ -231,6 +240,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.14`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.15`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).

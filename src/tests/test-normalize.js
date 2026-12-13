@@ -43,6 +43,19 @@ module.exports = function (runner) {
       assert.equal(searchMatch('The Matrix', 'A Glitch in the Matrix', 'movie'), false);
     });
 
+    await test('un titre long ou traduit reste reconnu', () => {
+      // Relevé sur les vrais sites : le titre complet est souvent plus long que
+      // la requête, et parfois publié dans une autre langue.
+      assert.equal(isMatch('Amélie Poulain', "Le Fabuleux Destin d'Amélie Poulain"), true);
+      assert.equal(isMatch('Hereditary', 'Hérédité'), true);
+      assert.equal(isMatch('Mario Galaxy', 'Super Mario Galaxy, le film'), true);
+      assert.equal(isMatch('Plus belle la vie', 'Plus belle la vie'), true);
+      // Les faux amis restent refusés.
+      assert.equal(isMatch('The Matrix', 'A Glitch in the Matrix'), false);
+      assert.equal(isMatch('Matrix', 'Animatrix'), false);
+      assert.equal(isMatch('Bad Day', 'Bad Director'), false);
+    });
+
     await test('un article différent ne fait pas perdre le titre', () => {
       // Constat réel : Stremio envoie le titre Cinemeta « The Matrix », le site
       // source publie « Matrix ». Le score tombait à 0.60, sous le seuil 0.72,

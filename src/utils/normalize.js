@@ -130,9 +130,14 @@ function bestSearchMatch(query, items, type, opts = {}) {
   // seulement, l'année proche suffit à confirmer, et uniquement s'il n'y a
   // qu'un candidat de cette année-là (sinon on ne peut pas trancher).
   const queryWords = new Set(norm(query).split(/\s+/).filter((w) => w.length > 2));
+  // Le mot du site peut être collé à une apostrophe ou un article
+  // (« d'Amélie » → « damelie ») : on compare donc aussi par inclusion, sinon
+  // la seule correspondance restante (« Poulain ») ne suffisait pas à
+  // reconnaître « Le Fabuleux Destin d'Amélie Poulain ».
+  const sharesWord = (word) => [...queryWords].some((q) => word === q || word.includes(q) || q.includes(word));
   const translated = (items || []).filter((item) => {
     const words = norm(item.title).split(/\s+/).filter((w) => w.length > 2);
-    return !words.some((w) => queryWords.has(w));
+    return !words.some(sharesWord);
   });
   // Une saison par carte : « L'Attaque des Titans - Saison 2/3/4 » donne neuf
   // cartes pour une seule œuvre. Le signal fiable n'est donc pas le nombre de
@@ -174,14 +179,18 @@ function bestSearchMatch(query, items, type, opts = {}) {
       const s = catalogScore(variant, item.title, type, base);
       // Un titre traduit confirmé par l'année passe le seuil sans devenir
       // prioritaire : il reste derrière toute correspondance textuelle.
-      return { item, score: isTranslated ? Math.max(s, 0.73) : s };
+      // La décision de searchMatch peut venir d un titre long ou d une traduction :
+      // on la reflète dans le score pour que le classement reste cohérent.
+      const accepted = searchMatch(variant, item.title, type, base);
+      const effective = accepted ? Math.max(s, MATCH_THRESHOLD) : s;
+      return { item, score: isTranslated ? Math.max(effective, 0.73) : effective, accepted };
     });
   }).flat()
     // searchMatch a déjà appliqué le seuil : sans ce filtre, un titre écarté
     // pour son score trop bas (0.40 pour « El Camino : un film Breaking Bad »
     // cherché comme « Breaking Bad ») réapparaissait quand même dans le
     // catalogue, puis Stremio affichait une fiche sans rapport.
-    .filter(({ item, score }) => inTranslatedFamily(item) || score >= MATCH_THRESHOLD)
+    .filter(({ item, score, accepted }) => accepted || inTranslatedFamily(item) || score >= MATCH_THRESHOLD)
     .sort((a, b) => b.score - a.score);
 }
 
@@ -283,7 +292,64 @@ function isMatch(query, candidate, opts = {}) {
   else if (query.length <= 5) thresh = Math.min(0.68, thresh);
   // Accept match if score above threshold or Levenshtein part strong for short queries
   const fuzzyMatch = query.length <= 6 && score(query, candidate, opts) >= 0.75;
-  return baseScore >= thresh || fuzzyMatch;
+  // Titre étranger publié en français (« Hereditary » → « Hérédité ») : la
+  // comparaison Levenshtein pénalise la terminaison, donc on regarde aussi le
+  // préfixe commun, qui est le vrai signal d'une traduction approximative.
+  const sharedPrefix = score(query, candidate, opts) < thresh && (() => {
+    // Mots de la requête retrouvés, dans l'ordre, à l'intérieur du titre :
+    // « Amélie Poulain » dans « Le Fabuleux Destin d'Amélie Poulain ». Les
+    // mots du site peuvent être collés à une apostrophe (« damelie »), d'où
+    // l'inclusion plutôt que l'égalité.
+    const titleWords = norm(candidate).split(/\s+/);
+    // Mots vides exclus : « The Matrix » ne doit pas couvrir « A Glitch in
+    // the Matrix » simplement parce que « the » y figure aussi.
+    const STOP = new Set(['the', 'les', 'des', 'and', 'que', 'pour', 'dans', 'sur', 'avec', 'une', 'aux', 'est', 'pas']);
+    const queryWords = norm(query).split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w));
+    if (!queryWords.length) return false;
+    let position = 0;
+    let exact = 0;
+    for (const word of queryWords) {
+      const index = titleWords.findIndex((t, i) => i >= position && (t === word || t.includes(word)));
+      if (index < 0) {
+        // Titre publié dans une autre langue ou mal orthographié (« Hereditary »
+        // pour « Hérédité ») : un titre d'un seul mot est accepté si son début
+        // ressemble à la requête. Les candidats à plusieurs mots restent exclus,
+        // sinon « Matrix » couvrirait « A Glitch in the Matrix ».
+        const single = titleWords.filter((w) => w && w.length > 3).length === 1;
+        const prefix = titleWords[0] || '';
+        let i = 0;
+        while (i < word.length && i < prefix.length && word[i] === prefix[i]) i++;
+        return single && i / word.length >= 0.6;
+      }
+      if (titleWords[index] === word) exact++;
+      position = index + 1;
+    }
+    // Une inclusion seule ne suffit pas : « Matrix » est contenu dans
+    // « Animatrix ». Il faut au moins un mot identique.
+    if (!exact) return false;
+    // Requête d un seul mot : il doit ouvrir le titre (« Naruto » pour
+    // « Naruto Shippuden »), sinon « Matrix » s accrocherait à n importe quel
+    // titre qui le contient (« A Glitch in the Matrix »).
+    const firstSignificant = titleWords.find((w) => w && w.length > 2) || "";
+    if (queryWords.length === 1) return firstSignificant === queryWords[0];
+    // Une simple présence ne suffit pas : « Matrix » est dans « A Glitch in the
+    // Matrix ». La couverture se mesure sur les mots significatifs du titre
+    // (articles exclus), et il en faut au moins la moitié.
+    // Les mots du titre déjà retrouvés comptent pour un : « Amélie Poulain »
+    // couvre deux des quatre mots de « Le Fabuleux Destin d Amélie Poulain »,
+    // alors que « Breaking Bad » ne couvre que deux des cinq d El Camino, un
+    // film qui cite le titre sans en être.
+    const significant = titleWords.filter((w) => w && !["le","la","les","un","une","des","the","a","an","of","in","el"].includes(w));
+    const covered = queryWords.filter((w) => significant.some((t) => t === w || t.includes(w) || w.includes(t))).length;
+    // Stricte moitié, et un mot de la requête doit former le DÉBUT du titre :
+    // « Amélie Poulain » (2 mots sur 4, dans « Le Fabuleux Destin d Amélie »)
+    // passe, mais « Matrix » n est pas le début de « A Glitch in the Matrix ».
+    // El Camino reste toléré : c est un spin-off qui cite le titre.
+    // Requête de plusieurs mots : au moins deux mots du titre retrouvés
+    // (« Amélie Poulain » → d Amélie + Poulain), et la moitié du titre couverte.
+    return covered >= 2 && covered / Math.max(1, significant.length) >= 0.5;
+  })();
+  return baseScore >= thresh || fuzzyMatch || sharedPrefix;
 }
 
 function catalogScore(query, candidate, type, opts = {}) {
