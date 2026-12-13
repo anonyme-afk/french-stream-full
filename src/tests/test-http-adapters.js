@@ -74,6 +74,30 @@ module.exports = function (runner) {
       assert.strictEqual(items[2].poster, 'https://x.test/posters/link.jpg');
     });
 
+    await test('parseSearchItems lit une carte de série dont les liens sont dans data-seasons', () => {
+      // Forme réelle renvoyée par le site pour « Sherlock » : la carte n'a
+      // aucun href, seulement un onclick et un attribut data-seasons. Avant,
+      // elle était jetée et la série n'apparaissait jamais dans Stremio.
+      const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
+      const html = `<div class='search-item search-series' onclick='showSeasons(this)' data-seasons='[{&quot;n&quot;:1,&quot;l&quot;:&quot;\/10450-sherlock-saison-1.html&quot;,&quot;p&quot;:&quot;https:\/\/img.test\/s1.jpg&quot;},{&quot;n&quot;:2,&quot;l&quot;:&quot;\/10451-sherlock-saison-2.html&quot;,&quot;p&quot;:&quot;https:\/\/img.test\/s2.jpg&quot;}]'><div class='search-poster'><img src='https://img.test/s1.jpg' alt='Sherlock' loading='lazy'></div><div class='search-info'><div class='search-title'>Sherlock - série</div></div></div>`;
+      const items = dle.parseSearchItems(html);
+      assert.strictEqual(items.length, 2, 'une entrée par saison');
+      assert.strictEqual(items[0].title, 'Sherlock - Saison 1');
+      assert.strictEqual(items[0].url, 'https://x.test/10450-sherlock-saison-1.html');
+      assert.strictEqual(items[0].poster, 'https://img.test/s1.jpg');
+      assert.strictEqual(items[1].title, 'Sherlock - Saison 2');
+    });
+
+    await test('parseSearchItems accepte aussi data-href et data-url', () => {
+      const dle = new DleAdapter('test', { baseUrl: 'https://x.test' });
+      const html = `<div class='search-item' data-href='/1-a.html'><div class='search-title'>Via Data Href</div></div>
+        <div class='search-item'><div class='search-title'>Via Data Url</div><div data-url='/2-b.html'></div></div>`;
+      const items = dle.parseSearchItems(html);
+      assert.strictEqual(items.length, 2);
+      assert.strictEqual(items[0].url, 'https://x.test/1-a.html');
+      assert.strictEqual(items[1].url, 'https://x.test/2-b.html');
+    });
+
     await test('une fiche anime reste une série si son API épisodes est vide', async () => {
       const http = require('node:http');
       const server = http.createServer((req, res) => {

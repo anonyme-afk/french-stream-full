@@ -139,6 +139,13 @@ class DleAdapter {
     } catch (e) { clearTimeout(t); throw e; }
   }
 
+  // Le site change la forme de ses cartes d'une page à l'autre : tantôt un
+  // simple lien, tantôt une carte de série dont les liens vivent dans
+  // `data-seasons` (une entrée par saison, sans href sur la carte elle-même).
+  // Une carte illisible était jetée silencieusement : « Sherlock » répondait
+  // sur le site mais n'apparaissait jamais dans Stremio. Chaque carte rend
+  // donc zéro ou plusieurs cibles (une par saison), et plusieurs formes de
+  // lien sont acceptées.
   parseSearchItems(html) {
     const source = String(html || '');
     const out = [];
@@ -148,17 +155,30 @@ class DleAdapter {
       for (const match of String(tag || '').matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g)) result[match[1].toLowerCase()] = decode(match[3]);
       return result;
     };
+    const push = (title, url, poster, year) => {
+      const absolute = this.abs(url);
+      if (!absolute || !title || seen.has(absolute)) return;
+      seen.add(absolute);
+      out.push({ title: title.slice(0, 150), url: absolute, poster: poster ? this.abs(poster) : null, year: year || null, type: 'series' });
+    };
+    // Saisons publiées dans un attribut data-seasons (JSON encodé en entités).
+    const seasonsOf = (card) => {
+      const raw = (card.match(/data-seasons=(['"])([\s\S]*?)\1/i) || [])[2];
+      if (!raw) return [];
+      try {
+        const list = JSON.parse(decode(raw));
+        return Array.isArray(list) ? list.filter((s) => s && s.l) : [];
+      } catch { return []; }
+    };
     const marker = /<div[^>]*class=["'][^"']*search-item[^"']*["'][^>]*>/gi;
     const cards = [];
     let markerMatch;
     while ((markerMatch = marker.exec(source))) cards.push(markerMatch.index);
     const chunks = cards.map((start, index) => source.slice(start, cards[index + 1] ?? source.length));
     if (!chunks.length) {
-      const fallback = /location\\.href\\s*=\\s*'([^']+)'[\\s\\S]{0,800}?(?:search-title|title)[^>]*>([^<]+)</gi;
+      const fallback = /location\.href\s*=\s*'([^']+)'[\s\S]{0,800}?(?:search-title|title)[^>]*>([^<]+)</gi;
       for (const match of source.matchAll(fallback)) {
-        const url = this.abs(match[1]);
-        const title = decode(match[2]).trim();
-        if (url && title && !seen.has(url)) { seen.add(url); out.push({ title: title.slice(0, 150), url, poster: null, year: null, type: 'series' }); }
+        push(decode(match[2]).trim(), match[1], null, null);
       }
       return out;
     }
@@ -166,17 +186,38 @@ class DleAdapter {
       const card = chunks[index];
       const cardStart = cards[index];
       const openingTag = source.slice(cardStart, source.indexOf('>', cardStart) + 1);
-      const onclick = attrs(openingTag).onclick || '';
-      const href = (onclick.match(/location\.href\s*=\s*["']([^"']+)["']/i) || [])[1] || attrs((card.match(/<a\b[^>]*>/i) || [])[0]).href;
+      const openingAttrs = attrs(openingTag);
       const titleTag = card.match(/<(?:div|span)[^>]*class=["'][^"']*(?:search-title|title)[^"']*["'][^>]*>[\s\S]*?<\/(?:div|span)\s*>/i);
       const title = decode((titleTag?.[0] || '').replace(/<[^>]*>/g, ' ')).trim();
-      const url = this.abs(href);
-      if (!url || !title || seen.has(url)) continue;
-      seen.add(url);
-      const year = title.match(/\(((?:19|20)\d{2})\)\s*$/)?.[1];
       const imageAttrs = attrs((card.match(/<img\b[^>]*>/i) || [])[0]);
       const image = imageAttrs['data-src'] || imageAttrs['data-lazy-src'] || imageAttrs['data-original'] || imageAttrs.src || (imageAttrs.srcset || '').split(',')[0].trim().split(/\s+/)[0];
-      out.push({ title: title.replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '').slice(0, 150), url, poster: image ? this.abs(image) : null, year: year ? Number(year) : null, type: 'series' });
+      const yearMatch = title.match(/\(((?:19|20)\d{2})\)\s*$/)?.[1];
+      // Le site suffixe parfois le type dans le titre affiché
+      // (« Sherlock - série ») : gardé, il empêche le rapprochement avec la
+      // requête Stremio « Sherlock ».
+      const cleanTitle = title
+        .replace(/\s*\(((?:19|20)\d{2})\)\s*$/, '')
+        .replace(/\s*[-–:]\s*(?:s[ée]rie|film|anime|manga|dessin anim[ée])\s*$/i, '')
+        .trim();
+
+      // Formes de lien acceptées, de la plus fiable à la plus générale.
+      const seasons = seasonsOf(card);
+      const onclick = openingAttrs.onclick || '';
+      const href = (onclick.match(/location\.href\s*=\s*["']([^"']+)["']/i) || [])[1]
+        || (card.match(/<a\b[^>]*href=["']([^"']+)["']/i) || [])[1]
+        || openingAttrs['data-href']
+        || (card.match(/data-(?:url|link)=["']([^"']+)["']/i) || [])[1];
+
+      if (seasons.length) {
+        // Carte de série : une page par saison, le titre portant le numéro
+        // quand le site le publie.
+        for (const season of seasons) {
+          const label = season.n != null ? `${cleanTitle} - Saison ${season.n}` : cleanTitle;
+          push(label, season.l, season.p || image, yearMatch ? Number(yearMatch) : null);
+        }
+        continue;
+      }
+      push(cleanTitle, href, image, yearMatch ? Number(yearMatch) : null);
     }
     return out;
   }
