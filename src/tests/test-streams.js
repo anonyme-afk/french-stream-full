@@ -114,6 +114,31 @@ module.exports = function (runner) {
       } finally { await stopServer(); }
     });
 
+    await test('probeStream attend une playlist lente au lieu de la déclarer inaccessible', async () => {
+      // Cas réel : une playlist maître légère met parfois 5 à 6 s à répondre.
+      // Avec un délai de 5 s, un flux valide était classé « lecteur externe ».
+      await startServer(async (req, res) => {
+        if (req.url === '/master.m3u8') {
+          await new Promise((resolve) => setTimeout(resolve, 5600));
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nvariant.m3u8\n');
+        }
+        if (req.url === '/variant.m3u8') {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+          return res.end('#EXTM3U\n#EXTINF:180.0,\n/seg.ts\n#EXT-X-ENDLIST');
+        }
+        if (req.url === '/seg.ts') {
+          res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': '1000000' });
+          return res.end(Buffer.alloc(1024));
+        }
+        res.writeHead(404); res.end();
+      });
+      try {
+        const r = await probeStream(`http://127.0.0.1:${port}/master.m3u8`, `http://127.0.0.1:${port}/player`);
+        assert.equal(r.compatible, true, `playlist lente refusée : ${r.reason}`);
+      } finally { await stopServer(); }
+    });
+
     await test('probeStream filtre un HLS trop court (<120s)', async () => {
       await startServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });

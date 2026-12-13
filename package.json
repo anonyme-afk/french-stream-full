@@ -11,7 +11,9 @@
     "test:relay": "node src/tests/run-all.js test-relay",
     "selftest": "node src/tools/diagnose.js --selftest",
     "diagnose": "node src/tools/diagnose.js",
-    "verify": "node src/tools/verify-fluxes.js"
+    "verify": "node src/tools/verify-fluxes.js",
+    "campaign": "node src/tools/campaign.js",
+    "campaign:streams": "node src/tools/campaign.js --streams"
   },
   "dependencies": {
     "express": "^4.19.2",

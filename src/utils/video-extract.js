@@ -110,18 +110,59 @@ function extractDirectVideoUrl(html, baseUrl, fallbackBase) {
   return null;
 }
 
+// Index de la parenthèse fermante correspondant à celle ouverte en `openIdx`,
+// en ignorant le contenu des chaînes : le bloc P.A.C.K.E.R. embarque du HTML et
+// du JS entre quotes, avec des « ) » et des « } » dedans. Une expression
+// régulière non gloutonne s'arrêtait au premier « )) » venu, donc au milieu de
+// la charge utile : `unpack` recevait un bloc tronqué et ne décodait rien.
+function matchClosingParen(text, openIdx) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return null;
+}
+
+// Tous les appels `eval(function(p,a,c,k,e,d){…}(…)` complets de la page.
+function packedBlocks(html) {
+  const text = String(html || '');
+  const blocks = [];
+  const opener = /eval\s*\(/g;
+  let match;
+  while ((match = opener.exec(text))) {
+    const openIdx = match.index + match[0].length - 1;
+    const end = matchClosingParen(text, openIdx);
+    if (end == null) continue;
+    const call = text.slice(match.index, end + 1);
+    if (/function\s*\([^)]*\)\s*\{[\s\S]*return\s+[A-Za-z_$][\w$]*\s*\}/.test(call)) blocks.push(call);
+    opener.lastIndex = end;
+  }
+  return blocks;
+}
+
 // Décode l'obfuscation P.A.C.K.E.R. et extrait l'URL vidéo.
 // Aucune borne de longueur sur le bloc : les pages réelles dépassent souvent
 // 200 Ko, et une borne coupait le bloc au milieu de la chaîne encodée (donc
 // l'URL devenait introuvable). `unpack` s'arrête seul sur un format inattendu.
 function decodePackedVideo(html, baseUrl, fallbackBase) {
-  const pattern = /eval\s*\(\s*function\s*\([\s\S]{0,200}?\)\s*\{[\s\S]{0,30000}?return\s+[A-Za-z_$][\w$]*\s*\}[\s\S]*?\)\s*\)/gi;
-  for (const match of String(html || '').matchAll(pattern)) {
-    const decoded = unpack(match[0]);
+  for (const block of packedBlocks(html)) {
+    const decoded = unpack(block);
     const mediaUrl = decoded && extractDirectVideoUrl(decoded, baseUrl, fallbackBase);
     if (mediaUrl) return mediaUrl;
   }
   return null;
 }
 
-module.exports = { extractDirectVideoUrl, decodePackedVideo, normalizeEscapes };
+module.exports = { extractDirectVideoUrl, decodePackedVideo, normalizeEscapes, packedBlocks };

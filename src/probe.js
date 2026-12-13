@@ -44,7 +44,13 @@ async function probeResource(url, timeout, referer) {
   }
 }
 
-async function fetchHlsPlaylist(url, referer, timeout = 5000) {
+// Les hôtes HLS répondent parfois en plusieurs secondes (5 à 6 s observés sur
+// une playlist maître légère) : un délai trop court fait échouer la lecture
+// pour une playlist parfaitement valide, puis le flux est classé « lecteur
+// externe » au lieu d'être lu nativement.
+const HLS_PLAYLIST_TIMEOUT_MS = 10000;
+
+async function fetchHlsPlaylist(url, referer, timeout = HLS_PLAYLIST_TIMEOUT_MS) {
   const headers = { 'User-Agent': UA, Accept: '*/*' };
   try {
     headers.Referer = referer || `${new URL(url).origin}/`;
@@ -126,7 +132,7 @@ async function probeHls(head, url, referer, minHlsSeconds) {
   const playlistUrl = head.finalUrl || url;
   let master;
   try {
-    master = await fetchHlsPlaylist(playlistUrl, requestReferer, 5000);
+    master = await fetchHlsPlaylist(playlistUrl, requestReferer);
   } catch (error) {
     return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS playlist inaccessible (${error.name || 'erreur réseau'})` };
   }
@@ -142,7 +148,7 @@ async function probeHls(head, url, referer, minHlsSeconds) {
       try { variantUrl = new URL(variant, playlistUrl).href; } catch { /* relative */ }
       let body;
       try {
-        body = await fetchHlsPlaylist(variantUrl, requestReferer, 5000);
+        body = await fetchHlsPlaylist(variantUrl, requestReferer);
       } catch (error) {
         return { ...head, streamType: 'hls', isTooSmall: false, compatible: false, reason: `HLS variant inaccessible (${error.name || 'erreur réseau'})` };
       }
@@ -180,4 +186,4 @@ async function probeHls(head, url, referer, minHlsSeconds) {
   }
 }
 
-module.exports = { probeStream, probeResource, fetchHlsPlaylist, MIN_MP4_BYTES, MIN_HLS_SECONDS, OUTBOUND_UA: UA };
+module.exports = { probeStream, probeResource, fetchHlsPlaylist, MIN_MP4_BYTES, MIN_HLS_SECONDS, HLS_PLAYLIST_TIMEOUT_MS, OUTBOUND_UA: UA };

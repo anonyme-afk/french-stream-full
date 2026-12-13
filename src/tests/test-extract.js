@@ -127,6 +127,15 @@ module.exports = function (runner) {
       assert.equal(decodePackedVideo(block), 'https://cdn.test/big.m3u8');
     });
 
+    await test('décode un bloc PACKER qui contient des parenthèses dans ses chaînes', () => {
+      // Cas réel (fsvid) : la charge utile embarque du HTML et du JS entre
+      // quotes, avec des « ) » dedans. Une borne non gloutonne coupait le bloc
+      // au premier « )) » venu, donc plus rien n'était décodé.
+      const payload = `var a=videojs(\\'v\\',{x:function(){return (1)} });var src=\"https://cdn.test/inner.m3u8\";`;
+      const block = `eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('${payload}',10,1,'https://cdn.test/inner.m3u8'.split('|'),0,{}))`;
+      assert.equal(decodePackedVideo(block), 'https://cdn.test/inner.m3u8');
+    });
+
     await test('refuse un bloc PACKER illisible sans lever', () => {
       assert.equal(unpack('rien à décoder'), null);
       assert.equal(unpack('eval(function(p,a,c,k,e,d){return p}(pas des arguments))'), null);

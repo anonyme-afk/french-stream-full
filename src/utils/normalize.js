@@ -176,7 +176,13 @@ function bestSearchMatch(query, items, type, opts = {}) {
       // prioritaire : il reste derrière toute correspondance textuelle.
       return { item, score: isTranslated ? Math.max(s, 0.73) : s };
     });
-  }).flat().sort((a, b) => b.score - a.score);
+  }).flat()
+    // searchMatch a déjà appliqué le seuil : sans ce filtre, un titre écarté
+    // pour son score trop bas (0.40 pour « El Camino : un film Breaking Bad »
+    // cherché comme « Breaking Bad ») réapparaissait quand même dans le
+    // catalogue, puis Stremio affichait une fiche sans rapport.
+    .filter(({ item, score }) => inTranslatedFamily(item) || score >= MATCH_THRESHOLD)
+    .sort((a, b) => b.score - a.score);
 }
 
 // Levenshtein simple
@@ -250,6 +256,8 @@ function scoreBare(q, c, opts = {}) {
 }
 
 // Seuil : on refuse les faux amis (ex. animes aux titres proches)
+const MATCH_THRESHOLD = 0.72;
+
 function isMatch(query, candidate, opts = {}) {
   // Un site francophone publie les titres en français : Stremio envoie
   // « The Shawshank Redemption », le site répond « Les Évadés ». Aucun
@@ -261,7 +269,7 @@ function isMatch(query, candidate, opts = {}) {
   if (opts.translatedCandidate) return true;
   const baseScore = score(query, candidate, opts);
   // Dynamic threshold: lower for very short queries to allow typos
-  let thresh = opts.threshold ?? 0.72;
+  let thresh = opts.threshold ?? MATCH_THRESHOLD;
   if (query.length <= 3) thresh = Math.min(0.65, thresh);
   else if (query.length <= 5) thresh = Math.min(0.68, thresh);
   // Accept match if score above threshold or Levenshtein part strong for short queries
