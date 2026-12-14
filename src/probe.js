@@ -101,8 +101,11 @@ async function checkPlaylistMedia(playlistText, playlistUrl, referer, minHlsSeco
 async function probeStream(url, referer, opts = {}) {
   const minHlsSeconds = Number.isFinite(opts.minHlsSeconds) ? Math.max(0, opts.minHlsSeconds) : MIN_HLS_SECONDS;
   const isHlsUrl = /\.m3u8(?:$|[?#])/i.test(String(url || ''));
+  // Un .m3u8 cru n'était pas vérifié du tout : le probe lui prêtait un 200,
+  // et Stremio tombait ensuite sur une page d'erreur servie avec l'extension
+  // m3u8. On tente une vraie lecture avant de déclarer le flux jouable.
   const head = isHlsUrl
-    ? { ok: true, status: 200, contentType: 'application/vnd.apple.mpegurl', contentLength: null, finalUrl: url }
+    ? await probeResource(url, 6000, referer)
     : await probeResource(url, 4000, referer);
 
   const contentType = (head.contentType || '').toLowerCase();
@@ -111,6 +114,12 @@ async function probeStream(url, referer, opts = {}) {
   if (contentType.includes('mpegurl') || finalUrl.includes('.m3u8')) streamType = 'hls';
   else if (contentType.includes('dash') || finalUrl.includes('.mpd')) streamType = 'dash';
   else if (contentType.includes('video/mp4') || contentType.includes('video/') || finalUrl.endsWith('.mp4')) streamType = 'mp4';
+
+  // Une page HTML servie sur une URL média n'est pas un flux : c'est une page
+  // d'erreur de l'hébergeur, et Stremio l'afficherait en erreur de lecture.
+  if (contentType.includes('text/html')) {
+    return { ...head, streamType: null, isTooSmall: false, compatible: false, reason: 'page d\'erreur HTML' };
+  }
 
   if (streamType === 'mp4' && head.contentLength != null && head.contentLength < MIN_MP4_BYTES) {
     return { ...head, streamType, compatible: false, isTooSmall: true, reason: 'mp4 < 500KB' };

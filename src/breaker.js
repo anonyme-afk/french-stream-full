@@ -21,7 +21,9 @@ function createBreaker({ cooldownMs = DEFAULT_COOLDOWN_MS, maxCooldownMs = MAX_C
   // de programmation ne doit pas masquer la source pendant des minutes.
   function isBlockingError(error) {
     const text = String((error && error.message) || error || '');
-    return /HTTP 429|Limite de requêtes|trop de requêtes|too many requests|Verification de votre navigateur|aborted|ETIMEDOUT|ENOTFOUND|ECONNRESET|socket hang up/i.test(text);
+    // Un timeout est aussi une panne de la source : sans lui, quatre lecteurs
+    // morts sur une fiche faisaient attendre leur délai complet à chaque fois.
+    return /HTTP 429|Limite de requêtes|trop de requêtes|too many requests|Verification de votre navigateur|aborted|TimeoutError|timed? ?out|ETIMEDOUT|ENOTFOUND|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed/i.test(text);
   }
 
   function open(key) {

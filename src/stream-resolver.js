@@ -95,7 +95,10 @@ async function resolveDirectStream(url, pageReferer) {
     // flux interroge toutes les sources d'une fiche en parallèle : sous cette
     // charge, une page de lecteur (100 Ko) dépassait le délai et le flux
     // valide était remplacé par un lien de lecteur externe.
-    const opts = { headers: referer ? { Referer: referer } : {}, timeout: 10000, retries: 1 };
+    // 6 s suffisent pour une page de lecteur saine (mesuré : Vidzy 2-4 s) ;
+    // les serveurs morts ne coûtent alors que 6 s au lieu de 10, et le
+    // cooldown par hôte évite de les re-contacter dans la même fiche.
+    const opts = { headers: referer ? { Referer: referer } : {}, timeout: 6000, retries: 0 };
 
     // Un fichier média déjà direct n'a pas de page à décoder.
     if (/\.(?:mp4|m3u8)(?:$|[?#])/i.test(url)) return asResult(url);

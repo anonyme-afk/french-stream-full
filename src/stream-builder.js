@@ -18,6 +18,36 @@ const MAX_SOURCES_PER_PAGE = 8;
 // playlist chez Vidzy) : un budget trop court jetait des sources valides et
 // la fiche ressortait vide. Celui-ci borne une source vraiment muette.
 const SOURCE_BUDGET_MS = 25000;
+// Un hôte média qui vient de rater (timeout, connexion refusée) est mis de
+// côté quelques minutes : sur une fiche, quatre lecteurs du même hôte mort
+// coûtaient leur délai complet à chacun, soit plus de 40 s avant les sources
+// vivantes. La sonde n'attend plus rien d'un hôte déjà condamné.
+const HOST_COOLDOWN_MS = 3 * 60 * 1000;
+const HOST_COOLDOWN_MAX = 5;
+const hostCooldowns = new Map();
+function hostOf(value) { try { return new URL(String(value)).hostname.toLowerCase(); } catch { return ''; } }
+function hostDown(host) {
+  const entry = hostCooldowns.get(host);
+  return !!entry && Date.now() < entry;
+}
+function markHostDown(host) {
+  if (!host) return;
+  const strikes = ((hostCooldowns.get('strikes:' + host) || 0) + 1);
+  hostCooldowns.set('strikes:' + host, Math.min(strikes, HOST_COOLDOWN_MAX));
+  const wait = HOST_COOLDOWN_MS * Math.min(strikes, HOST_COOLDOWN_MAX);
+  hostCooldowns.set(host, Date.now() + wait);
+  if (hostCooldowns.size > 200) {
+    const now = Date.now();
+    for (const [key, until] of hostCooldowns) {
+      if (!key.startsWith('strikes:') && until < now) hostCooldowns.delete(key);
+    }
+  }
+}
+function markHostOk(host) {
+  if (!host) return;
+  hostCooldowns.delete(host);
+  hostCooldowns.delete('strikes:' + host);
+}
 // Même User-Agent complet que http.js : la variante tronquée se fait refuser
 // en 403 par certains hébergeurs de playlist HLS.
 const BROWSER_UA = require('./http').DEFAULT_UA;
@@ -237,6 +267,12 @@ async function buildStreams(pages, want = {}, ctx = {}) {
         const epT = epTag(s, want);
         const bingeGroup = s.season && s.episode ? `${s.site || ''}:${s.season}:${s.episode}` : null;
         const selectedReferer = /vidzy\./i.test(s.url) ? s.url : (s.referer || sourceReferer);
+        const mediaHost = hostOf(s.url);
+        // Hôte déjà condamné : la fiche reste utile, on ne re-télécharge pas
+        // une page dont le serveur vient de refuser la connexion.
+        if (hostDown(mediaHost)) {
+          return makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup);
+        }
 
         try {
           const directType = nativeMediaType(s.url);
@@ -261,6 +297,7 @@ async function buildStreams(pages, want = {}, ctx = {}) {
             : await resolveDirectStream(s.url, selectedReferer);
 
           if (direct && direct.url) {
+            markHostOk(mediaHost);
             const probe = await probeStream(direct.url, selectedReferer, { minHlsSeconds });
             if (probe.isTooSmall) {
               log.warn(p.site, 'stream-filter', `Filtre dummy: ${direct.url} (${probe.reason || ''})`);
@@ -318,7 +355,12 @@ async function buildStreams(pages, want = {}, ctx = {}) {
           return makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup);
         } catch (e) {
           log.warn(p.site, 'resolve', `Fail ${s.url}: ${String(e).slice(0, 100)}`);
-          return null;
+          // Une panne réseau/timeout du lecteur condamne son hôte pour quelques
+          // minutes : les autres sources du même hébergeur sur cette fiche
+          // n'attendront pas leur délai pour rien.
+          const text = String(e && e.message || e);
+          if (/abort|timeout|fetch failed|ECONN|ENOTFOUND|socket hang up/i.test(text)) markHostDown(mediaHost);
+          return makeExternalStream(title, epT, hn, s.quality, s.url, lang, bingeGroup);
         }
       };
 
