@@ -1,0 +1,35 @@
+name: Deploy Render
+
+# Filet de sécurité quand l'auto-deploy Render ne se déclenche pas au push.
+# La GitHub Action appelle le « Deploy Hook » privé de Render, qui lance le
+# déploiement exactement comme un déploiement manuel depuis le dashboard.
+#
+# Prérequis (une fois) : dans GitHub > Settings > Secrets and variables >
+# Actions > New repository secret, créer RENDER_DEPLOY_HOOK avec l'URL
+# affichée par Render dans Settings > Deploy Hook.
+# Sans ce secret, le workflow s'arrête sans échouer (rien ne casse).
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Déclencher le Deploy Hook Render
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK absent : ajoute-le dans GitHub > Settings > Secrets and variables > Actions."
+            echo "Le déploiement Render ne sera pas déclenché par ce workflow."
+            exit 0
+          fi
+          status=$(curl -s -o response.txt -w "%{http_code}" -X POST "$RENDER_DEPLOY_HOOK")
+          echo "Deploy Hook HTTP $status"
+          cat response.txt || true
+          if [ "$status" -ge 400 ]; then
+            echo "Le Deploy Hook a répondu une erreur."
+            exit 1
+          fi

@@ -16,6 +16,22 @@ DEPLOIEMENT EXISTANT
   7. Pour les commits suivants, verifie dans Events qu'un deploiement automatique
      a bien ete cree. Si aucun evenement n'apparait, le push n'a pas ete deploye.
 
+QUAND L'AUTO-DEPLOY NE SE DECLENCHE PAS
+  Symptome : un push arrive sur GitHub (le depot voit le commit) mais aucun
+  evenement de deploiement n'apparait dans Render > Events, et /health reste
+  sur un ancien gitCommit. Le code n'est pas en cause : verifie que le compte
+  GitHub du depot a bien Render installe (GitHub > Settings > Applications >
+  Render) et que le depot lui est donne en acces. Sinon, reconnecte le depot
+  dans Render > Settings > Build & Deploy > Repository (Disconnect puis
+  Connect), ce qui repose le webhook.
+
+  Solution de secours deja en place dans le depot :
+  `.github/workflows/deploy-render.yml` appelle le Deploy Hook Render a chaque
+  push sur `main`. Il suffit d'ajouter une fois le secret GitHub
+  `RENDER_DEPLOY_HOOK` (Settings > Secrets and variables > Actions > New
+  repository secret) avec l'URL privee affichee par Render dans
+  Settings > Deploy Hook. Sans ce secret, le workflow ne fait rien.
+
 CONFIGURATION RENDER
   Le fichier `render.yaml` definit les commandes :
        Build : npm install
