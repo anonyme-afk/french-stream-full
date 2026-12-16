@@ -113,7 +113,9 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
     assert.equal(manifest.id, ADDON_ID);
     assert.equal(manifest.version, ADDON_VERSION);
     assert.equal(manifest.name, 'French-Stream-Full');
-    assert.deepEqual(manifest.catalogs.map(c => c.id), ['fsf-movies', 'fsf-series']);
+    const ourCatalogs = manifest.catalogs.filter(c => c.id.startsWith('fsf-'));
+    assert.deepEqual(ourCatalogs.map(c => c.id), ['fsf-movies', 'fsf-series']);
+    assert.ok(manifest.catalogs.some(c => c.type === 'movie' && c.id === 'top'), 'catalogues Cinemeta requis');
     assert.equal(manifest.logo, 'https://example.test/logo.png');
     const manifestBuilder = new addonBuilder({ id: 'test.addon', version: '1.0.0', name: 'test', description: 'test', resources: ['stream'], types: ['movie', 'series'], catalogs: [] });
     manifestBuilder.defineStreamHandler(() => ({ streams: [] }));
