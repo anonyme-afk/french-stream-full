@@ -309,7 +309,10 @@ async function buildStreams(pages, want = {}, ctx = {}) {
               // et tous ses segments échoueraient en 403. Le relais, lui, le
               // sert avec les bons en-têtes et réécrit les segments.
               if (direct.streamType === 'hls' && safeMediaUrl(direct.url)) {
-                return makeDirectStream(title, epT, hn, s.quality, relayUrl(new URL(direct.url), selectedReferer), lang,
+                // Le Referer attendu est celui de la page du lecteur d'origine
+                // (l'embed vidzy/fsvid/uqload), pas celui du site source.
+                const relayReferer = directType ? selectedReferer : s.url;
+                return makeDirectStream(title, epT, hn, s.quality, relayUrl(new URL(direct.url), relayReferer), lang,
                   sourceReferer, bingeGroup, { request: { 'User-Agent': BROWSER_UA } }, { proxyReason: 'hls-gateway' });
               }
               const proxyHeaders = directType

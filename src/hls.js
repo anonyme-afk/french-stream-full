@@ -14,10 +14,14 @@ const MEDIA_HOST_PATTERNS = [
   // que Stremio ne sait pas envoyer. Le relais reste borné à ces hôtes et
   // signe chaque URL.
   /^[a-z]{1,2}\d{0,3}\.fsvid\.lol$/i,
-  /^fsvid\.lol$/i
+  /^fsvid\.lol$/i,
+  // uqload aussi : ses playlists HLS (strm1.uqload.vc…) exigent le Referer de
+  // la page du lecteur. Sans le relais, elles ne se lisent pas dans le lecteur
+  // intégré de Stremio et retombent en lecteur externe.
+  /^(?:[a-z0-9-]+\.)*uqload\.vc$/i
 ];
 
-const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*(?:vidzy\.(?:cc|live|net|org)|fsvid\.lol)$/i;
+const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*(?:vidzy\.(?:cc|live|net|org)|fsvid\.lol|uqload\.vc)$/i;
 
 function hostAllowed(hostname) {
   return MEDIA_HOST_PATTERNS.some((pattern) => pattern.test(hostname));

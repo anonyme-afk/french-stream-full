@@ -10,13 +10,21 @@ Ce projet a été réalisé par un développeur indépendant, sans commande, aff
 
 - Nom : `French-Stream-Full`
 - Identifiant stable Stremio : `org.frenchstreamfull.addon`
-- Version du manifeste et du projet : `2.5.17`
+- Version du manifeste et du projet : `2.5.18`
 - Types Stremio : `movie`, `series` (les anime sont publiés comme séries)
 - Catalogues : `fsf-movies`, `fsf-series`, plus six catalogues Cinemeta (populaires, par année, mieux notés)
 - Logo : `public/logo.png` et `public/logo.svg`
 
 Le manifeste se trouve dans `src/manifest.js` et sert aux deux points d’entrée (`addon.js` et `stream-proxy.js`).
 
+
+## Version 2.5.18
+
+uqload passe aussi par le relais HLS, donc ses flux se lisent dans le lecteur intégré de Stremio.
+
+- Une playlist uqload (strm*.uqload.vc) exige le Referer de sa page lecteur, ce que Stremio n’envoie pas : sans relais elle retombait en lecteur externe. Le relais accepte maintenant ces hôtes et reçoit le bon Referer (celui de la page d’embed).
+- Vérifié en direct sur Breaking Bad : les deux flux UQLOAD sortent en « Direct » via `/stream-hls`, et la playlist répond en HTTP 200.
+- Les garde-fous restent en place : hôte inconnu refusé, signature falsifiée en 403.
 
 ## Version 2.5.17
 
@@ -256,6 +264,6 @@ Aucun catalogue, épisode ou lien n’est écrit sur le disque. Les fiches et le
 
 ## Déploiement Render
 
-Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.17`. Render peut mettre le service gratuit en veille après une période sans requête.
+Le dépôt contient `render.yaml`, configuré pour la branche `main`, le déclenchement `On Commit`, `npm install` puis `node stream-proxy.js`. Pour un service Render déjà créé, vérifie dans **Settings** la branche `main` et **Auto-Deploy : On Commit**. Après un push, vérifie dans **Events** qu’un déploiement a bien été déclenché : la version servie par `/manifest.json` et `/health` doit afficher `2.5.18`. Render peut mettre le service gratuit en veille après une période sans requête.
 
 Pour les étapes de raccordement GitHub et Render, voir [GUIDE-HEBERGEMENT.txt](GUIDE-HEBERGEMENT.txt).
