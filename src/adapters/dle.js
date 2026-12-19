@@ -313,10 +313,33 @@ class DleAdapter {
     if (!this.baseUrl) await this.ensureBaseUrl();
     if (!this.baseUrl) return [];
     log.info(this.siteKey, `Searching "${query}" on ${this.baseUrl}`);
-    const response = await this.ajaxSearch(query);
-    if (!response.ok) throw new Error('HTTP ' + response.status + ' recherche ' + this.siteKey);
-    if (/trop de requêtes|too many requests/i.test(response.text)) throw new Error('Limite de requêtes du site ' + this.siteKey);
-    const found = new Map(this.parseSearchItems(response.text).map(item => [item.url, item]));
+    let items = [];
+    try {
+      const response = await this.ajaxSearch(query);
+      if (!response.ok) throw new Error('HTTP ' + response.status + ' recherche ' + this.siteKey);
+      if (/trop de requêtes|too many requests/i.test(response.text)) throw new Error('Limite de requêtes du site ' + this.siteKey);
+      items = this.parseSearchItems(response.text);
+    } catch (error) {
+      // Le site peut fermer sa recherche AJAX (403 observé) ou limiter le débit.
+      // Le listing, lui, répond encore : on le parcourt et on filtre nous-mêmes
+      // au lieu de rendre une recherche vide à l'utilisateur.
+      // La vraie barre de recherche du site d'abord (formulaire HTML).
+      try {
+        const html = await this.htmlSearch(query);
+        if (html.ok) {
+          const rows = this.parseListing(html.text);
+          if (rows.length) return this.rankSearchResults(query, rows);
+        }
+      } catch { /* on continue avec le listing */ }
+      log.warn(this.siteKey, 'search', `AJAX indisponible (${String(error.message).slice(0, 80)}), bascule sur le listing`);
+      items = await this.searchByListing(query);
+      if (!items.length) throw error;
+    }
+    return this.rankSearchResults(query, items);
+  }
+
+  rankSearchResults(query, items) {
+    const found = new Map((items || []).map(item => [item.url, item]));
     const queryNorm = norm(query).replace(/[^a-z0-9]/g, '');
     return [...found.values()].sort((a, b) => {
       const aTitle = norm(a.title).replace(/[^a-z0-9]/g, '');
@@ -327,6 +350,73 @@ class DleAdapter {
     }).slice(0, 20);
   }
 
+
+  // Recherche via la vraie barre de recherche du site : le formulaire HTML
+  // poste `do=search&subaction=search&story=…` sur /index.php. L'endpoint AJAX,
+  // lui, peut être fermé (403) : ce formulaire reste le chemin fiable.
+  async htmlSearch(query) {
+    const url = this.baseUrl + '/index.php';
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000),
+      headers: {
+        'User-Agent': require('../http').DEFAULT_UA,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept-Language': 'fr-FR,fr;q=0.9',
+        Referer: this.baseUrl + '/'
+      },
+      body: 'do=search&subaction=search&story=' + encodeURIComponent(query)
+    });
+    const text = await res.text().catch(() => '');
+    return { ok: res.ok, status: res.status, text };
+  }
+
+  // Dernier recours seulement : la vraie barre de recherche du site (htmlSearch)
+  // répond normalement, donc ce parcours du listing ne sert qu en cas d échec total.
+  // Il est volontairement borné pour ne pas marteler le site.
+  //
+  // Ancienne raison d être : quand la recherche AJAX du site est fermée (403),
+  // l'addon s'appuie sur le listing, qui répond encore. Plutôt que de refaire
+  // le parcours à chaque requête, les fiches déjà lues sont gardées en mémoire
+  // et l'index s'étend page après page : la première recherche paie quelques
+  // pages, les suivantes interrogent un index de plus en plus large.
+  async searchByListing(query, { pagesPerSearch = 4, perPage = 20 } = {}) {
+    const paths = this.cfg && this.cfg.listing;
+    const path = paths && (paths.series || paths.movie);
+    if (!path) return [];
+    const wanted = norm(query).split(/s+/).filter(Boolean);
+    if (!wanted.length) return [];
+
+    if (!this._listingIndex) this._listingIndex = { rows: [], nextPage: 0, exhausted: false };
+    const index = this._listingIndex;
+
+    const matches = () => index.rows.filter((row) => {
+      const words = norm(row.title).split(/s+/).filter(Boolean);
+      if (!words.length) return false;
+      // Le premier mot de la requête doit être le DÉBUT du titre : c'est ce
+      // qui sépare le film « Dune » de « Ramayana : l'avènement d'une légende ».
+      const headOk = words[0] === wanted[0] || words[0].startsWith(wanted[0]);
+      const restOk = wanted.slice(1).every((w) => words.some((t) => t === w || t.startsWith(w)));
+      return headOk && restOk;
+    });
+
+    // L'index se complète par lots bornés : une recherche ne déclenche pas
+    // des milliers de requêtes sur le site.
+    for (let fetched = 0; fetched < pagesPerSearch && !index.exhausted; fetched++) {
+      let rows = [];
+      try {
+        const r = await fetchText(this.listingUrl(path, index.nextPage * perPage), { site: this.siteKey, timeout: 15000, retries: 0 });
+        if (!r.ok) { index.exhausted = true; break; }
+        rows = this.parseListing(r.text);
+      } catch { break; }
+      if (!rows.length) { index.exhausted = true; break; }
+      index.rows.push(...rows);
+      index.nextPage++;
+      if (matches().length >= 10) break;
+    }
+    return matches().slice(0, 20).map((row) => ({ ...row, type: row.type || 'series' }));
+  }
   newsId(pageUrl) {
     const m = String(pageUrl).match(/[?&]newsid=(\d+)|^.*?\/(\d+)-[^/]*\.html/);
     return m ? (m[1] || m[2]) : null;
