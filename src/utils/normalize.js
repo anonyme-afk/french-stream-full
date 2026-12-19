@@ -86,8 +86,14 @@ function searchVariants(query) {
   // « Dawson's Creek », « Amélie » pour « Amélie Poulain ». Le premier mot d'un
   // titre anglais est un candidat utile, et le seuil de correspondance décide
   // ensuite s’il est pertinent.
-  const firstWord = base.replace(/['’]s\b/gi, '').trim().split(/\s+/)[0];
+  // Seulement pour un titre anglais à article (« The Big Bang Theory » →
+  // « Big ») : sans cette borne, chaque titre coûtait une requête de plus.
+  const articleWord = base.match(/^(?:the|a|an)\s+([\w'’]{4,})/i);
+  const firstWord = articleWord ? articleWord[1] : null;
   if (firstWord && firstWord.length >= 4 && firstWord.toLowerCase() !== base.toLowerCase()) variants.push(firstWord);
+  // Titre possessif (« Dawson's Creek ») : le nom seul est souvent celui publié.
+  const possessive = base.match(/^([\w'’]{4,})['’]s\b/i);
+  if (possessive) variants.push(possessive[1]);
   // Le possessif anglais ne doit pas séparer deux titres : « Dawson's » est
   // « Dawson » pour le site.
   if (/['’]s\b/.test(base)) variants.push(base.replace(/['’]s\b/gi, '').trim());

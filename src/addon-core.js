@@ -139,7 +139,13 @@ function createSearchAll({ SITES, adapters }) {
         let candidates = [];
         const variants = searchVariantsWithFallback(query);
         let lastError = null;
+        // Une variante déjà interrogée pour cette recherche n'est pas redemandée
+        // au site (chaque requête compte pour sa limite de débit).
+        const tried = new Set();
         for (const variant of variants.slice(0, 2)) {
+          const key = String(variant).trim().toLowerCase();
+          if (!key || tried.has(key)) continue;
+          tried.add(key);
           try {
             const batch = await ad.search(variant);
             candidates = bestSearchMatch(variant, batch, type, { queryYear }).slice(0, MAX_CANDIDATES);
