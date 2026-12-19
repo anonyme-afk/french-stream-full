@@ -2,16 +2,18 @@
 // espacé de 25 s (cadence que le site accepte), et écrit un rapport JSONL
 // reprenable (relancer le script continue là où il s'est arrêté).
 const fs = require('fs');
-const { loadSites } = require('./src/config');
-const { AnimeAdapter } = require('./src/adapters/anime');
-const { MovieSeriesAdapter } = require('./src/adapters/movies');
-const { discoverMovieSeriesBase } = require('./src/site-discovery');
-const { registerHandlers } = require('./src/addon-core');
+const path = require('path');
+const { loadSites } = require('../config');
+const { AnimeAdapter } = require('../adapters/anime');
+const { MovieSeriesAdapter } = require('../adapters/movies');
+const { discoverMovieSeriesBase } = require('../site-discovery');
+const { registerHandlers } = require('../addon-core');
 
 const DELAY = Number(process.argv[2]) || 25000;
 const LIMIT = Number(process.argv[3]) || Infinity;
-const REPORT = 'data/campagne-1000-rapport.jsonl';
-const CASES = JSON.parse(fs.readFileSync('data/campagne-1000.json', 'utf8'));
+const DATA_DIR = path.join(__dirname, '..', '..', 'data');
+const REPORT = path.join(DATA_DIR, 'campagne-1000-rapport.jsonl');
+const CASES = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'campagne-1000.json'), 'utf8'));
 const done = new Set(fs.existsSync(REPORT) ? fs.readFileSync(REPORT, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l).i) : []);
 
 (async () => {

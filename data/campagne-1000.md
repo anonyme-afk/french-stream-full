@@ -1,43 +1,36 @@
-# Campagne 1000 titres — bilan (v2.5.22, 14 décembre)
+# Campagne 1000 titres — bilan
 
-## Ce qui a été mesuré
+## État du jeu de test
 
-Campagne interrompue à 254 cas sur 1000 : le site source limite le débit
-(HTTP 403) dès une poignée de requêtes rapprochées. À 25 s d'intervalle
-il accepte 8 requêtes sur 8, mais bloque par vagues. Un tour complet
-demanderait environ 7 heures et resterait bruité par ces blocages.
+Le jeu `data/campagne-1000.json` est généré par `src/tools/campaign-1000-list.js`.
+Chaque famille a ses propres listes : films, séries et anime ne sont plus
+mélangés (la première version rangeait des films comme Suspiria ou Akira
+dans « séries niche », ce qui faussait le comptage).
 
-Résultat brut : **179/254 trouvés (70 %)**.
+Répartition : films connus 248, séries connues 138, anime connus 100,
+films niche 82, séries niche 80, anime niche 76, traduits 36, fautes 240.
 
-| Famille | Trouvés |
-|---|---|
-| films connus | 69/73 |
-| séries connues | 45/52 |
-| anime connus | 35/50 |
-| films niche | 25/46 |
-| séries niche | 5/33 |
+## Ce que la campagne a montré (premier passage, 254 cas)
 
-## Lecture honnête de ces chiffres
+- 179/254 trouvés (70 %) avant que le site ne bloque (HTTP 403 par vagues).
+- Les échecs « anime/connu » (Naruto, One Piece, Death Note…) étaient un
+  blocage 403 passager : revérifiés en direct, ils répondent.
+- Les échecs « séries niche » venaient du jeu de test (titres de films).
+- Le site accepte 8 requêtes sur 8 espacées de 25 s, mais bloque par vagues
+  dès une poignée de requêtes rapprochées : un tour complet de 1000 cas
+  demande environ 7 heures et resterait bruité par ces blocages.
 
-- **Les échecs « anime/connu »** (Naruto, One Piece, Death Note…) sont un
-  blocage 403 passager : revérifiés en direct, ces titres répondent
-  (Naruto 17 résultats, One Piece 20, Death Note 1).
-- **Les échecs « séries niche »** viennent du jeu de test : mon générateur
-  a classé des titres de films (Suspiria, Audition, Akira…) dans la
-  famille séries. Le site les a en films.
-- **Les échecs « films niche »** sont en partie des 403, en partie des
-  titres que le site ne publie pas.
+## Séries à plusieurs épisodes
 
-## Ce qui est vérifié solide
-
-- Séries à plusieurs épisodes : **Breaking Bad → 62 épisodes, 5 saisons**,
-  flux sur le premier (1x1) et le dernier (5x16).
-- 109 tests automatiques, 0 échec.
+Vérifié : Breaking Bad → 62 épisodes sur 5 saisons, flux sur le premier
+(1x1) comme sur le dernier (5x16).
 
 ## Refaire la campagne
 
 ```powershell
-node src/tools/campaign-1000.js 25000 40
-# 25000 = pause en ms entre requêtes, 40 = nombre de cas par lancement
-# le script reprend automatiquement où il s'est arrêté
+node src/tools/campaign-1000-list.js      # régénère la liste (facultatif)
+node src/tools/campaign-1000.js 25000 40  # 25000 ms de pause, 40 cas par lot
 ```
+
+Le script reprend automatiquement où il s'est arrêté (rapport JSONL dans
+`data/campagne-1000-rapport.jsonl`).
