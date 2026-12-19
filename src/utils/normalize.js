@@ -77,6 +77,11 @@ function searchVariants(query) {
     const language = LANGUAGE_ALIASES.get(norm(rawTag));
     if (language) variants.push(`${base} ${language}`, `${base} [${language}]`, `${base} (${language})`);
   }
+  // Article initial retiré : Stremio envoie « The Super Mario » alors que le
+  // site publie « Super Mario ». L'article seul ne suffisait pas (il est
+  // géré pour la comparaison, pas pour la requête envoyée au site).
+  const withoutArticle = base.replace(/^(?:the|a|an|le|la|les|l|un|une|des)\s+/i, '').trim();
+  if (withoutArticle && withoutArticle !== base && withoutArticle.length >= 3) variants.push(withoutArticle);
   // Les sites francophones publient souvent le nom français : « Dawson » pour
   // « Dawson's Creek », « Amélie » pour « Amélie Poulain ». Le premier mot d'un
   // titre anglais est un candidat utile, et le seuil de correspondance décide

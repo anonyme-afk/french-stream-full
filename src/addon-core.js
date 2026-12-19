@@ -138,11 +138,20 @@ function createSearchAll({ SITES, adapters }) {
         }
         let candidates = [];
         const variants = searchVariantsWithFallback(query);
+        let lastError = null;
         for (const variant of variants.slice(0, 2)) {
-          const batch = await ad.search(variant);
-          candidates = bestSearchMatch(variant, batch, type, { queryYear }).slice(0, MAX_CANDIDATES);
-          if (candidates.length) break;
+          try {
+            const batch = await ad.search(variant);
+            candidates = bestSearchMatch(variant, batch, type, { queryYear }).slice(0, MAX_CANDIDATES);
+            if (candidates.length) { lastError = null; break; }
+          } catch (error) {
+            // Une variante qui échoue (403, limite) ne doit pas empêcher la
+            // suivante d aboutir : « The Super Mario » échouait et le
+            // disjoncteur bloquait alors « Super Mario », pourtant valide.
+            lastError = error;
+          }
         }
+        if (lastError) throw lastError;
         const items = [];
         for (const { item, score } of candidates) {
           let actualType = item.type || 'series';

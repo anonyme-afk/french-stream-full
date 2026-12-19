@@ -48,6 +48,25 @@ module.exports = function (runner) {
       assert.deepEqual(result.metas, []);
     });
 
+    await test('une variante de recherche en échec n’empêche pas la suivante', async () => {
+      // Constat réel : « The Super Mario » échouait (403) et le disjoncteur
+      // bloquait alors « Super Mario », pourtant valide : zéro résultat.
+      const calls = [];
+      const adapter = {
+        baseUrl: 'https://site.test',
+        search: async (q) => {
+          calls.push(q);
+          if (/^the /i.test(q)) throw new Error('HTTP 403 recherche movies');
+          return [{ title: 'Super Mario Bros.', url: 'https://site.test/1-mario.html', type: 'movie' }];
+        },
+        detectContentType: async () => 'movie'
+      };
+      const iface = buildWith({ movies: adapter });
+      const result = await iface.get('catalog', 'movie', 'fsf-movies', { search: 'The Super Mario' });
+      assert.ok(calls.some((q) => /^super mario$/i.test(q)), 'la variante sans article doit être essayée');
+      assert.ok(result.metas.length > 0, 'la fiche trouvée par la 2e variante doit être renvoyée');
+    });
+
     await test('le catalogue maintient le contrat metas[] sur une recherche vide', async () => {
       const iface = buildWith({});
       const result = await iface.get('catalog', 'movie', 'fsf-movies', {});
