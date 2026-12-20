@@ -233,7 +233,10 @@ async function buildStreams(pages, want = {}, ctx = {}) {
       // Les lecteurs connus pour donner un flux direct passent en premier :
       // c'est ce qui décide de la qualité perçue (lecture native ou lecteur
       // externe) quand la fiche annonce plus de sources qu'on n'en traite.
-      const priority = ['premium', 'fsvid', 'vidzy', 'uqload', 'voe', 'dood', 'filemoon', 'vidoza', 'netu', 'luluvid'];
+      // moviez en priorité après uqload : ses flux sont décodables (jeton P2 →
+      // API → HLS uqload), et sans ce rang il tombait au 13e rang, coupé par
+      // la limite de 8 sources.
+      const priority = ['premium', 'fsvid', 'vidzy', 'uqload', 'moviez', 'mov', 'voe', 'dood', 'filemoon', 'vidoza', 'netu', 'luluvid'];
       const rank = (s) => {
         const text = String(s.host || s.url || '').toLowerCase();
         const index = priority.findIndex((p) => text.includes(p));
@@ -266,7 +269,12 @@ async function buildStreams(pages, want = {}, ctx = {}) {
         const hn = hostName(s, p);
         const epT = epTag(s, want);
         const bingeGroup = s.season && s.episode ? `${s.site || ''}:${s.season}:${s.episode}` : null;
-        const selectedReferer = /vidzy\./i.test(s.url) ? s.url : (s.referer || sourceReferer);
+        // Pour une page lecteur (embed), le référent attendu est son propre
+        // URL : uqload renvoyait une playlist « courte » avec le référent du
+        // site (fs11.site) et une playlist valide avec le sien. Vidzy était
+        // déjà traité ainsi ; c'est le cas de tous les hébergeurs.
+        const embedPage = !/\.(?:mp4|m3u8)(?:$|[?#])/i.test(s.url);
+        const selectedReferer = s.referer || (embedPage ? s.url : sourceReferer);
         const mediaHost = hostOf(s.url);
         // Hôte déjà condamné : la fiche reste utile, on ne re-télécharge pas
         // une page dont le serveur vient de refuser la connexion.

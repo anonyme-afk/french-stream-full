@@ -4,7 +4,7 @@
 // Une seule requête par page : les décodeurs connus et l'extraction générique
 // partagent la même réponse HTML (l'ancienne version retéléchargeait la page
 // pour chaque branche).
-const { fetchText } = require('./http');
+const { fetchText, DEFAULT_UA } = require('./http');
 const { decodePackedVideo, extractDirectVideoUrl } = require('./utils/video-extract');
 const { unpack } = require('./stream-packer');
 
@@ -85,6 +85,33 @@ function decodePage(html, url) {
   return asResult(decodePackedVideo(html, base, fallback) || extractDirectVideoUrl(html, base, fallback));
 }
 
+async function resolveMoviez(pageUrl, html) {
+  try {
+    const match = String(html || '').match(/window\.P2\s*=\s*(\{[^;]+\})/);
+    if (!match) return null;
+    let token = null;
+    try { token = JSON.parse(match[1]).t; } catch { return null; }
+    if (!token) return null;
+    const origin = originOf(pageUrl);
+    const response = await fetch(`${origin}/api/v2/stream`, {
+      method: 'POST',
+      headers: {
+        'User-Agent': DEFAULT_UA,
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Referer: pageUrl
+      },
+      body: JSON.stringify({ t: token }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    return data && data.hls ? data.hls : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveDirectStream(url, pageReferer) {
   try {
     let referer = pageReferer || '';
@@ -105,6 +132,14 @@ async function resolveDirectStream(url, pageReferer) {
 
     const page = await fetchText(url, opts);
     if (!page.ok || !page.text) return null;
+
+    // Lecteur Moviez (api.moviez.ac) : la page porte un jeton `window.P2`,
+    // et un POST /api/v2/stream { t } renvoie le lien HLS. Sans ce décodage,
+    // ses sources tombaient en « lecteur externe » alors que le flux est direct.
+    if (/moviez\.ac$/i.test(hostnameOf(url))) {
+      const moviez = await resolveMoviez(url, page.text);
+      if (moviez) return asResult(moviez);
+    }
 
     const decoded = decodePage(page.text, url);
     if (decoded) return decoded;

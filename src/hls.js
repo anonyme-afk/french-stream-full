@@ -21,7 +21,7 @@ const MEDIA_HOST_PATTERNS = [
   /^(?:[a-z0-9-]+\.)*uqload\.vc$/i
 ];
 
-const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*(?:vidzy\.(?:cc|live|net|org)|fsvid\.lol|uqload\.vc)$/i;
+const REFERER_PATTERN = /^(?:[a-z0-9-]+\.)*(?:vidzy\.(?:cc|live|net|org)|fsvid\.lol|uqload\.vc|moviez\.ac)$/i;
 
 function hostAllowed(hostname) {
   return MEDIA_HOST_PATTERNS.some((pattern) => pattern.test(hostname));

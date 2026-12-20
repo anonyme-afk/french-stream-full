@@ -274,6 +274,8 @@ module.exports = function (runner) {
       assert.equal(isVidzyReferer('https://fsvid.lol/embed-abc.html'), true);
       assert.equal(isVidzyReferer('https://uqload.vc/embed-abc.html'), true);
       assert.equal(isVidzyReferer('https://evil.test/'), false);
+      // Lecteur moviez : son jeton P2 mène à un HLS uqload, le relais doit l accepter.
+      assert.equal(isVidzyReferer('https://api.moviez.ac/27205'), true);
     });
 
     await test('le relais HLS réécrit variantes, audio, clés et segments signés', () => {
