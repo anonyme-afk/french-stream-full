@@ -112,6 +112,32 @@ async function resolveMoviez(pageUrl, html) {
   }
 }
 
+async function resolveVidara(pageUrl) {
+  try {
+    // Le filecode est le dernier segment de l'URL (/e/<code>), et l'API
+    // POST /api/stream { filecode } renvoie le lien HLS du lecteur JW.
+    const code = new URL(pageUrl).pathname.split('/').filter(Boolean).pop();
+    if (!code) return null;
+    const origin = originOf(pageUrl);
+    const response = await fetch(`${origin}/api/stream`, {
+      method: 'POST',
+      headers: {
+        'User-Agent': DEFAULT_UA,
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Referer: pageUrl
+      },
+      body: JSON.stringify({ filecode: code }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    return data && data.streaming_url ? data.streaming_url : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveDirectStream(url, pageReferer) {
   try {
     let referer = pageReferer || '';
@@ -139,6 +165,14 @@ async function resolveDirectStream(url, pageReferer) {
     if (/moviez\.ac$/i.test(hostnameOf(url))) {
       const moviez = await resolveMoviez(url, page.text);
       if (moviez) return asResult(moviez);
+    }
+
+    // Lecteur Vidara (vidara.to) : lien JW Player chargé par API, le filecode
+    // étant le dernier segment de l'URL. Sans ce décodage, ses sources
+    // restaient en « lecteur externe ».
+    if (/vidara\.(?:to|so)$/i.test(hostnameOf(url))) {
+      const vidara = await resolveVidara(url);
+      if (vidara) return asResult(vidara);
     }
 
     const decoded = decodePage(page.text, url);
